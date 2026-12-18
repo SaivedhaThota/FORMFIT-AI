@@ -287,6 +287,20 @@ python main.py
 
 The current pose-detection implementation opens the webcam, detects body landmarks, and displays a pose visualization.
 
+The application also displays the selected exercise, its movement phase, and the number of completed repetitions. The repetition counter requires a complete movement cycle before incrementing and resets when an exercise is selected.
+
+On Windows, run the application with Python 3.10 using:
+
+```powershell
+py -3.10 main.py
+```
+
+Run the repetition-counter tests with:
+
+```powershell
+py -3.10 -m unittest -v test_repetition_counter.py
+```
+
 - Press **S** to save landmark coordinates.
 - Press **Q** to exit.
 
@@ -314,6 +328,8 @@ FORMFIT-AI/
 │   └── landmarks.json
 │
 ├── main.py
+├── repetition_counter.py
+├── test_repetition_counter.py
 ├── requirements.txt
 ├── README.md
 └── .gitignore

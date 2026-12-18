@@ -8,6 +8,7 @@ from pose_detection.pose_detector import PoseDetector
 from pose_detection.landmark_extractor import extract_landmarks
 
 from movement_analysis.exercise_selector import ExerciseSelector
+from repetition_counter import RepetitionCounter
 
 
 POSE_CONNECTIONS = [
@@ -50,7 +51,7 @@ def draw_pose(frame, landmarks):
             )
 
 
-def display_analysis(frame, analysis, exercise):
+def display_analysis(frame, analysis, exercise, repetitions):
 
     cv2.putText(
         frame,
@@ -71,6 +72,16 @@ def display_analysis(frame, analysis, exercise):
             cv2.FONT_HERSHEY_SIMPLEX,
             0.7,
             (0, 0, 255),
+            2
+        )
+
+        cv2.putText(
+            frame,
+            f"Repetitions: {repetitions}",
+            (20, 110),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.7,
+            (0, 255, 0),
             2
         )
 
@@ -117,11 +128,21 @@ def display_analysis(frame, analysis, exercise):
 
     cv2.putText(
         frame,
-        f"Phase: {analysis['movement_phase']}",
+        f"Phase: {analysis.get('movement_phase', 'Unavailable')}",
         (20, y_position),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.7,
         (0, 255, 255),
+        2
+    )
+
+    cv2.putText(
+        frame,
+        f"Repetitions: {repetitions}",
+        (20, y_position + 35),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.7,
+        (0, 255, 0),
         2
     )
 
@@ -140,6 +161,7 @@ def main():
 
         # Initialize exercise selector
         selector = ExerciseSelector()
+        repetition_counter = RepetitionCounter()
 
         exercise_keys = {
             ord("1"): ("squat", "Squat"),
@@ -206,7 +228,7 @@ def main():
                 cv2.putText(
                     frame,
                     "POSE DETECTED",
-                    (20, 215),
+                    (20, 250),
                     cv2.FONT_HERSHEY_SIMPLEX,
                     0.7,
                     (0, 255, 0),
@@ -215,12 +237,6 @@ def main():
 
                 # Analyze selected exercise
                 analysis = selector.analyze(landmarks)
-
-                display_analysis(
-                    frame,
-                    analysis,
-                    exercise_names[current_exercise]
-                )
 
                 if analysis is not None:
 
@@ -232,7 +248,7 @@ def main():
                     print(
                         f"Exercise: {current_exercise} | "
                         f"Average Angle: {average} | "
-                        f"Phase: {analysis['movement_phase']}"
+                        f"Phase: {analysis.get('movement_phase', 'Unavailable')}"
                     )
 
             else:
@@ -242,12 +258,21 @@ def main():
                 cv2.putText(
                     frame,
                     "NO POSE DETECTED",
-                    (20, 40),
+                    (20, 250),
                     cv2.FONT_HERSHEY_SIMPLEX,
                     0.8,
                     (0, 0, 255),
                     2
                 )
+
+            repetitions = repetition_counter.update(current_exercise, analysis)
+
+            display_analysis(
+                frame,
+                analysis,
+                exercise_names[current_exercise],
+                repetitions
+            )
 
             cv2.imshow(
                 "FormFit AI - Multiple Exercise Analysis",
@@ -263,6 +288,7 @@ def main():
 
                 if selector.select_exercise(exercise):
                     current_exercise = exercise
+                    repetition_counter.reset(current_exercise)
                     print(f"\nSwitched to {display_name} Analysis")
 
             # Save landmarks
