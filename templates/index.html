@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FormFit — AI Workout Coach</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">F</span>
+      <div>
+        <h1>FormFit</h1>
+        <p class="tagline">AI Workout Coach</p>
+      </div>
+    </div>
+
+    <nav class="exercise-picker" aria-label="Choose exercise">
+      {% for key, info in exercises.items() %}
+      <button class="exercise-btn{% if key == 'squat' %} active{% endif %}"
+              data-exercise="{{ key }}" type="button">{{ info[0] }}</button>
+      {% endfor %}
+    </nav>
+
+    <div class="connection" id="connection">
+      <span class="dot"></span><span id="connection-text">Connecting…</span>
+    </div>
+  </header>
+
+  <div class="alert" id="camera-alert" hidden>
+    <strong>Camera problem:</strong> <span id="camera-alert-text"></span>
+  </div>
+
+  <main class="layout">
+    <section class="video-panel">
+      <div class="video-frame">
+        <img id="video" data-src="{{ url_for('video_feed') }}" alt="Live camera feed with skeleton overlay">
+        <div class="video-placeholder" id="video-placeholder" hidden>
+          <p>Waiting for camera…</p>
+        </div>
+        <div class="video-hud">
+          <span class="hud-pill" id="hud-exercise">Squat</span>
+          <span class="hud-pill subtle" id="hud-fps">— fps</span>
+        </div>
+      </div>
+    </section>
+
+    <aside class="side-panel">
+      <div class="card reps-card">
+        <p class="label">Repetitions</p>
+        <p class="reps" id="rep-count">0</p>
+        <div class="stats-row">
+          <div>
+            <p class="label">Phase</p>
+            <p class="stat" id="phase">—</p>
+          </div>
+          <div>
+            <p class="label" id="angle-label">Knee angle</p>
+            <p class="stat"><span id="angle">—</span><span class="unit">°</span></p>
+          </div>
+        </div>
+      </div>
+
+      <div class="card form-card">
+        <div class="form-header">
+          <p class="label">Form</p>
+          <span class="badge badge-unavailable" id="form-badge">Not visible</span>
+        </div>
+        <ul class="messages" id="messages">
+          <li>Keep your full body visible</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <p class="label">Last rep</p>
+        <div id="last-rep" class="last-rep muted">No reps yet</div>
+      </div>
+
+      <div class="actions">
+        <button class="btn btn-secondary" id="reset-btn" type="button">Reset</button>
+        <button class="btn btn-primary" id="end-btn" type="button">End Session</button>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="footer">
+    FormFit is a fitness-support tool, not medical advice.
+  </footer>
+
+  <dialog id="summary-dialog" class="summary-dialog">
+    <h2>Session summary</h2>
+    <div id="summary-body"></div>
+    <div class="dialog-actions">
+      <button class="btn btn-secondary" id="summary-new" type="button">Start new session</button>
+      <button class="btn btn-primary" id="summary-close" type="button">Close</button>
+    </div>
+  </dialog>
+
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

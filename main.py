@@ -9,6 +9,7 @@ from pose_detection.landmark_extractor import extract_landmarks
 
 from movement_analysis.exercise_selector import ExerciseSelector
 from repetition_counter import RepetitionCounter
+from squat_form_checker import SquatFormChecker
 
 
 POSE_CONNECTIONS = [
@@ -147,6 +148,51 @@ def display_analysis(frame, analysis, exercise, repetitions):
     )
 
 
+def display_form_feedback(frame, form):
+
+    status = form.get("status", "unavailable")
+
+    colors = {
+        "good": (0, 200, 0),
+        "warning": (0, 165, 255),
+        "unavailable": (160, 160, 160)
+    }
+
+    labels = {
+        "good": "GOOD",
+        "warning": "CHECK FORM",
+        "unavailable": "NOT VISIBLE"
+    }
+
+    color = colors.get(status, colors["unavailable"])
+
+    cv2.putText(
+        frame,
+        f"Form: {labels.get(status, 'N/A')}",
+        (20, 290),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.7,
+        color,
+        2
+    )
+
+    y_position = 322
+
+    for message in form.get("messages", [])[:3]:
+
+        cv2.putText(
+            frame,
+            message,
+            (20, y_position),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.55,
+            color,
+            2
+        )
+
+        y_position += 28
+
+
 def main():
 
     webcam = None
@@ -162,6 +208,7 @@ def main():
         # Initialize exercise selector
         selector = ExerciseSelector()
         repetition_counter = RepetitionCounter()
+        form_checker = SquatFormChecker()
 
         exercise_keys = {
             ord("1"): ("squat", "Squat"),
@@ -274,6 +321,12 @@ def main():
                 repetitions
             )
 
+            # Squat form feedback (only for squats, only when analysis exists)
+            if current_exercise == "squat" and analysis is not None:
+
+                form = form_checker.analyze(landmarks, analysis)
+                display_form_feedback(frame, form)
+
             cv2.imshow(
                 "FormFit AI - Multiple Exercise Analysis",
                 frame
@@ -289,6 +342,7 @@ def main():
                 if selector.select_exercise(exercise):
                     current_exercise = exercise
                     repetition_counter.reset(current_exercise)
+                    form_checker.reset()
                     print(f"\nSwitched to {display_name} Analysis")
 
             # Save landmarks

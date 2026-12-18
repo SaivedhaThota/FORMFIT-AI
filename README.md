@@ -310,6 +310,42 @@ The extracted coordinates are saved in:
 output/landmarks.json
 ```
 
+### Running the web app
+
+The web dashboard shows the live camera feed with a skeleton overlay, the repetition counter, movement phase, joint angle, squat form feedback and a session summary.
+
+1. Activate the virtual environment (Windows PowerShell):
+
+   ```powershell
+   .\venv\Scripts\Activate.ps1
+   ```
+
+2. Install the dependencies:
+
+   ```powershell
+   pip install -r requirements.txt
+   ```
+
+3. **Close `main.py` first.** Only one program can use the webcam at a time.
+
+4. Start the server from the project folder:
+
+   ```powershell
+   python app.py
+   ```
+
+   To use a different camera, run `python app.py --camera 1` (or set `FORMFIT_CAMERA=1`).
+
+5. Open http://127.0.0.1:5000 in your browser. Choose an exercise, step back so your full body is visible, and start moving. Press **End Session** to see the summary, and press **Ctrl+C** in the terminal to stop the server and release the camera.
+
+Run all tests (no webcam needed):
+
+```powershell
+python -m pytest -v
+```
+
+`main.py` still works as a fallback OpenCV demo, and now shows squat form feedback as well.
+
 ## 17. Project Structure
 
 ```text
