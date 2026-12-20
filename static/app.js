@@ -6,7 +6,8 @@
   const BADGES = {
     good: ["Good", "badge-good"],
     warning: ["Check form", "badge-warning"],
-    unavailable: ["Not visible", "badge-unavailable"],
+    unavailable: ["Not assessed", "badge-unavailable"],
+    not_visible: ["Not visible", "badge-unavailable"],
   };
 
   const $ = (id) => document.getElementById(id);
@@ -93,7 +94,8 @@
 
     // Form badge + messages
     const status = BADGES[state.form_status] ? state.form_status : "unavailable";
-    const [badgeText, badgeClass] = BADGES[status];
+    const [badgeText, badgeClass] =
+      BADGES[state.landmarks_visible === false ? "not_visible" : status];
     el.badge.textContent = badgeText;
     el.badge.className = `badge ${badgeClass}`;
     el.formCard.classList.remove("status-good", "status-warning", "status-unavailable");
@@ -173,16 +175,28 @@
   }
 
   function renderSummary(summary) {
-    const perExercise = Object.entries(summary.per_exercise || {});
-    const feedback = Object.entries(summary.feedback_counts || {}).sort((a, b) => b[1] - a[1]);
+    const plural = (n) => `${n} rep${n === 1 ? "" : "s"}`;
 
+    const exerciseHtml = ([key, stats]) => {
+      const feedback = Object.entries(stats.feedback_counts || {}).sort((a, b) => b[1] - a[1]);
+      const good = stats.assessed_reps
+        ? `${stats.good_form_reps}/${stats.assessed_reps} good form`
+        : "form not assessed";
+      let details = "";
+      if (feedback.length) {
+        details = `<ul>${feedback.map(([m, n]) => `<li>${escapeHtml(m)} <span class="muted">(${plural(n)})</span></li>`).join("")}</ul>`;
+      } else if (stats.assessed_reps) {
+        details = `<p class="muted">No form issues recorded.</p>`;
+      }
+      return `<div class="summary-section">
+        <p><strong>${escapeHtml(LABELS[key] || key)}</strong>: ${plural(stats.reps)}, ${good}</p>${details}
+      </div>`;
+    };
+
+    const perExercise = Object.entries(summary.per_exercise_form || {});
     const perExerciseHtml = perExercise.length
-      ? `<ul>${perExercise.map(([k, n]) => `<li>${escapeHtml(LABELS[k] || k)}: <strong>${n}</strong></li>`).join("")}</ul>`
+      ? perExercise.map(exerciseHtml).join("")
       : `<p class="muted">No reps recorded.</p>`;
-
-    const feedbackHtml = feedback.length
-      ? `<ul>${feedback.map(([m, n]) => `<li>${escapeHtml(m)} <span class="muted">(${n} rep${n === 1 ? "" : "s"})</span></li>`).join("")}</ul>`
-      : `<p class="muted">No form issues recorded.</p>`;
 
     const goodTile = summary.assessed_reps
       ? `${summary.good_form_reps}/${summary.assessed_reps}`
@@ -194,8 +208,7 @@
         <div class="summary-tile"><p class="label">Good form</p><p class="value">${goodTile}</p></div>
         <div class="summary-tile"><p class="label">Duration</p><p class="value">${formatDuration(summary.duration_seconds)}</p></div>
       </div>
-      <div class="summary-section"><p class="label">Reps by exercise</p>${perExerciseHtml}</div>
-      <div class="summary-section"><p class="label">Form feedback (squats)</p>${feedbackHtml}</div>
+      <div class="summary-section"><p class="label">By exercise</p>${perExerciseHtml}</div>
     `;
   }
 

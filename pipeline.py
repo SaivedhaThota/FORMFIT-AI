@@ -4,7 +4,7 @@ FormFit integration pipeline.
 Wraps the existing team modules without changing their logic:
 
     frame -> PoseDetector -> extract_landmarks -> ExerciseSelector (analyzer)
-          -> RepetitionCounter -> SquatFormChecker (squat only) -> state + overlay
+          -> RepetitionCounter -> form checker for the exercise -> state + overlay
 
 Use process_frame(frame) with a real camera frame, or process_landmarks(frame,
 landmarks) to feed landmark dicts directly (used by the tests).
@@ -16,7 +16,10 @@ import time
 import cv2
 
 from pose_detection.landmark_extractor import extract_landmarks, LANDMARK_NAMES
+from movement_analysis.bicep_curl_form_checker import BicepCurlFormChecker
 from movement_analysis.exercise_selector import ExerciseSelector
+from movement_analysis.lunge_form_checker import LungeFormChecker
+from movement_analysis.pushup_form_checker import PushupFormChecker
 from repetition_counter import RepetitionCounter
 from squat_form_checker import SquatFormChecker
 
@@ -29,8 +32,23 @@ EXERCISES = {
     "lunge": ("Lunge", "Knee", "average_knee_angle"),
 }
 
+FORM_CHECKERS = {
+    "squat": SquatFormChecker,
+    "pushup": PushupFormChecker,
+    "bicep_curl": BicepCurlFormChecker,
+    "lunge": LungeFormChecker,
+}
+
+# Phase between reps, as reported by each analyzer (lower case)
+REST_PHASES = {
+    "squat": "standing",
+    "pushup": "up",
+    "bicep_curl": "extended",
+    "lunge": "standing",
+}
+
+MSG_GOOD = "Good form!"
 MSG_NOT_VISIBLE = "Keep your full body visible"
-MSG_FORM_UNAVAILABLE = "Form feedback currently available for squats"
 MSG_REP_NOT_ASSESSED = "Form not assessed for this rep"
 
 # Same skeleton connections as main.py
@@ -73,7 +91,7 @@ class FormFitPipeline:
 
         self.selector = ExerciseSelector()
         self.counter = RepetitionCounter()
-        self.form_checker = SquatFormChecker()
+        self.form_checkers = {key: cls() for key, cls in FORM_CHECKERS.items()}
         self.warning_persist_frames = warning_persist_frames
 
         key = normalize_exercise(exercise)
@@ -111,7 +129,7 @@ class FormFitPipeline:
             self.selector.analyzers[key] = type(old)()
             self._exercise = key
             self.counter.reset(key)
-            self.form_checker.reset()
+            self.form_checkers[key].reset()
             self._reset_form_state()
             self._state = self._initial_state()
         return True
@@ -128,16 +146,25 @@ class FormFitPipeline:
 
     def get_summary(self):
         with self._lock:
-            per_exercise = dict(self._per_exercise_reps)
+            form = {
+                key: {**stats, "feedback_counts": dict(stats["feedback_counts"])}
+                for key, stats in self._per_exercise.items()
+            }
+            per_exercise = {key: stats["reps"] for key, stats in form.items()}
+            feedback_counts = {}
+            for stats in form.values():
+                for message, count in stats["feedback_counts"].items():
+                    feedback_counts[message] = feedback_counts.get(message, 0) + count
             return {
                 "exercise": self._exercise,
                 "exercise_label": EXERCISES[self._exercise][0],
                 "total_reps": sum(per_exercise.values()),
                 "current_exercise_reps": self.counter.repetition_count,
                 "per_exercise": per_exercise,
-                "good_form_reps": self._good_form_reps,
-                "assessed_reps": self._assessed_reps,
-                "feedback_counts": dict(self._feedback_counts),
+                "per_exercise_form": form,
+                "good_form_reps": sum(s["good_form_reps"] for s in form.values()),
+                "assessed_reps": sum(s["assessed_reps"] for s in form.values()),
+                "feedback_counts": feedback_counts,
                 "duration_seconds": round(time.time() - self._session_start, 1),
             }
 
@@ -191,21 +218,29 @@ class FormFitPipeline:
 
             else:
                 previous_reps = self.counter.repetition_count
-                previous_feedback = self.form_checker.last_rep_feedback
+                checker = self.form_checkers[exercise]
+                previous_feedback = checker.last_rep_feedback
 
                 rep_count = self.counter.update(exercise, analysis)
 
-                if exercise == "squat":
-                    form = self.form_checker.analyze(landmarks, analysis)
-                    form_status, messages = self._smooth_form(form)
-                else:
-                    form_status, messages = "unavailable", [MSG_FORM_UNAVAILABLE]
+                form = checker.analyze(landmarks, analysis)
+                form_status, messages = self._smooth_form(form)
 
                 if rep_count > previous_reps:
-                    self._record_rep(exercise, rep_count, previous_feedback)
-                    state["last_rep_summary"] = self._copy_rep_summary(
-                        self._last_rep_summary
-                    )
+                    self._record_rep(exercise, rep_count)
+
+                # Checkers assign a new list each time they finish judging a rep
+                if checker.last_rep_feedback is not previous_feedback:
+                    self._record_verdict(exercise, checker)
+
+                phase = str(analysis.get("movement_phase", "")).lower()
+                if phase != REST_PHASES[exercise]:
+                    # Next rep under way: a later verdict belongs to that rep
+                    self._verdict_pending = False
+
+                state["last_rep_summary"] = self._copy_rep_summary(
+                    self._last_rep_summary
+                )
 
                 angle = analysis.get(angle_key)
 
@@ -218,9 +253,9 @@ class FormFitPipeline:
                     "landmarks_visible": True,
                 })
 
-                if exercise == "squat" and form_status == "warning":
+                if form_status == "warning":
                     skeleton_color = COLOR_WARNING
-                elif exercise == "squat" and form_status == "unavailable":
+                elif form_status == "unavailable":
                     skeleton_color = COLOR_GREY
                 else:
                     skeleton_color = COLOR_GOOD
@@ -269,15 +304,13 @@ class FormFitPipeline:
 
     def _reset_form_state(self):
         self._warning_streaks = {}
-        self._last_good_messages = [SquatFormChecker.MSG_GOOD]
+        self._last_good_messages = [MSG_GOOD]
         self._last_rep_summary = None
+        self._verdict_pending = False
 
     def _reset_session(self):
         self._session_start = time.time()
-        self._per_exercise_reps = {}
-        self._good_form_reps = 0
-        self._assessed_reps = 0
-        self._feedback_counts = {}
+        self._per_exercise = {}
 
     def _update_fps(self):
         now = time.perf_counter()
@@ -310,35 +343,44 @@ class FormFitPipeline:
         self._warning_streaks = {}
 
         if status == "good":
-            self._last_good_messages = messages or [SquatFormChecker.MSG_GOOD]
+            self._last_good_messages = messages or [MSG_GOOD]
             return "good", list(self._last_good_messages)
 
         return "unavailable", messages or [MSG_NOT_VISIBLE]
 
-    def _record_rep(self, exercise, rep_count, previous_feedback):
-        self._per_exercise_reps[exercise] = self._per_exercise_reps.get(exercise, 0) + 1
+    def _record_rep(self, exercise, rep_count):
+        """Count a rep. Its form verdict may arrive now or a few frames later."""
+        stats = self._per_exercise.setdefault(exercise, {
+            "reps": 0, "good_form_reps": 0, "assessed_reps": 0, "feedback_counts": {},
+        })
+        stats["reps"] += 1
+        self._last_rep_summary = {
+            "exercise": exercise,
+            "rep": rep_count,
+            "good": None,
+            "messages": [MSG_REP_NOT_ASSESSED],
+        }
+        self._verdict_pending = True
 
-        summary = {"exercise": exercise, "rep": rep_count, "good": None, "messages": []}
+    def _record_verdict(self, exercise, checker):
+        """Attach the checker's verdict to the rep that is waiting for one."""
+        if not self._verdict_pending:
+            return  # partial movement that the counter did not count as a rep
+        self._verdict_pending = False
 
-        if exercise == "squat":
-            # SquatFormChecker assigns a new list each time it finishes a rep
-            if self.form_checker.last_rep_feedback is not previous_feedback:
-                good = bool(self.form_checker.last_rep_good)
-                feedback = list(self.form_checker.last_rep_feedback)
-                summary["good"] = good
-                summary["messages"] = feedback
-                self._assessed_reps += 1
-                if good:
-                    self._good_form_reps += 1
-                else:
-                    for message in feedback:
-                        self._feedback_counts[message] = (
-                            self._feedback_counts.get(message, 0) + 1
-                        )
-            else:
-                summary["messages"] = [MSG_REP_NOT_ASSESSED]
+        good = bool(checker.last_rep_good)
+        feedback = list(checker.last_rep_feedback)
+        self._last_rep_summary["good"] = good
+        self._last_rep_summary["messages"] = feedback
 
-        self._last_rep_summary = summary
+        stats = self._per_exercise[exercise]
+        stats["assessed_reps"] += 1
+        if good:
+            stats["good_form_reps"] += 1
+        else:
+            counts = stats["feedback_counts"]
+            for message in feedback:
+                counts[message] = counts.get(message, 0) + 1
 
     @staticmethod
     def _copy_rep_summary(summary):

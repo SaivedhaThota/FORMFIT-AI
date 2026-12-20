@@ -8,13 +8,24 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from app import create_app
+from movement_analysis.bicep_curl_form_checker import BicepCurlFormChecker
+from movement_analysis.lunge_form_checker import LungeFormChecker
+from movement_analysis.pushup_form_checker import PushupFormChecker
 from pipeline import (
+    EXERCISES,
+    FORM_CHECKERS,
     FormFitPipeline,
-    MSG_FORM_UNAVAILABLE,
     MSG_NOT_VISIBLE,
 )
 from pose_detection.landmark_extractor import LANDMARK_NAMES
 from squat_form_checker import SquatFormChecker
+from test_other_form_checkers import (
+    curl_landmarks,
+    lunge_landmarks,
+    pushup_landmarks,
+    rep_angles,
+)
 
 
 STATE_KEYS = {
@@ -135,15 +146,15 @@ class PipelineTests(unittest.TestCase):
         self.assertFalse(state["landmarks_visible"])
         self.assertEqual(state["rep_count"], 1)
 
-    def test_non_squat_exercise_reports_form_unavailable(self):
-        pipeline = FormFitPipeline(exercise="pushup")
-        _, state = pipeline.process_landmarks(blank_frame(), make_landmarks())
+    def test_visible_body_with_unassessable_form_stays_visible(self):
+        # Squat reps need the legs only; the form checker also needs shoulders
+        landmarks = make_landmarks()
+        landmarks["left_shoulder"]["visibility"] = 0.1
+        pipeline = FormFitPipeline(exercise="squat")
+        _, state = pipeline.process_landmarks(blank_frame(), landmarks)
 
         self.assertTrue(state["landmarks_visible"])
         self.assertEqual(state["form_status"], "unavailable")
-        self.assertEqual(state["feedback_messages"], [MSG_FORM_UNAVAILABLE])
-        self.assertEqual(state["angle_label"], "Elbow")
-        self.assertIsNotNone(state["primary_angle"])
 
     def test_single_noisy_frame_does_not_flash_warning(self):
         pipeline = FormFitPipeline(exercise="squat")
@@ -223,6 +234,166 @@ class PipelineTests(unittest.TestCase):
         thread.join()
 
         self.assertEqual(errors, [])
+
+
+# exercise -> (landmark builder, angle at the bottom of a good rep)
+REPS = {
+    "squat": (make_landmarks, 85),
+    "pushup": (pushup_landmarks, 80),
+    "bicep_curl": (curl_landmarks, 35),
+    "lunge": (lunge_landmarks, 85),
+}
+
+
+def feed(pipeline, make, angles, **kwargs):
+    """Run every angle through the pipeline and return all states."""
+    return [
+        pipeline.process_landmarks(blank_frame(), make(angle, **kwargs))[1]
+        for angle in angles
+    ]
+
+
+class FormCheckerWiringTests(unittest.TestCase):
+
+    def assert_bad_rep(self, exercise, message, angles, **kwargs):
+        pipeline = FormFitPipeline(exercise=exercise)
+        states = feed(pipeline, REPS[exercise][0], angles, **kwargs)
+
+        self.assertEqual(states[-1]["rep_count"], 1)
+        self.assertIs(states[-1]["last_rep_summary"]["good"], False)
+        self.assertIn(message, states[-1]["last_rep_summary"]["messages"])
+
+        stats = pipeline.get_summary()["per_exercise_form"][exercise]
+        self.assertEqual(stats["reps"], 1)
+        self.assertEqual(stats["assessed_reps"], 1)
+        self.assertEqual(stats["good_form_reps"], 0)
+        self.assertEqual(stats["feedback_counts"][message], 1)
+        return states
+
+    def test_each_exercise_has_its_own_checker(self):
+        pipeline = FormFitPipeline()
+        self.assertEqual(set(FORM_CHECKERS), set(EXERCISES))
+        for key, checker_class in FORM_CHECKERS.items():
+            self.assertIsInstance(pipeline.form_checkers[key], checker_class)
+
+    def test_good_reps_are_counted_for_every_exercise(self):
+        for exercise, (make, bottom) in REPS.items():
+            with self.subTest(exercise=exercise):
+                pipeline = FormFitPipeline(exercise=exercise)
+                states = feed(pipeline, make, rep_angles(bottom) * 2)
+
+                self.assertEqual(states[-1]["rep_count"], 2)
+                self.assertEqual(states[-1]["form_status"], "good")
+                self.assertIs(states[-1]["last_rep_summary"]["good"], True)
+                self.assertEqual(states[-1]["last_rep_summary"]["rep"], 2)
+                summary = pipeline.get_summary()
+                self.assertEqual(summary["per_exercise_form"][exercise], {
+                    "reps": 2, "good_form_reps": 2, "assessed_reps": 2,
+                    "feedback_counts": {},
+                })
+                json.dumps(summary)
+
+    def test_late_pushup_verdict_is_attached_to_the_counted_rep(self):
+        states = self.assert_bad_rep(
+            "pushup", PushupFormChecker.MSG_LOCKOUT, rep_angles(80, top=162))
+        counted = next(s for s in states if s["rep_count"] == 1)
+        # Not judged yet on the frame where the counter goes up
+        self.assertIsNone(counted["last_rep_summary"]["good"])
+
+    def test_curl_not_extended_is_recorded(self):
+        self.assert_bad_rep(
+            "bicep_curl", BicepCurlFormChecker.MSG_EXTEND, rep_angles(35, top=152))
+
+    def test_lunge_chest_down_is_recorded(self):
+        self.assert_bad_rep(
+            "lunge", LungeFormChecker.MSG_LEAN, rep_angles(85), lean=45)
+
+    def test_partial_reps_are_not_recorded(self):
+        for exercise, (make, _) in REPS.items():
+            with self.subTest(exercise=exercise):
+                pipeline = FormFitPipeline(exercise=exercise)
+                states = feed(pipeline, make, rep_angles(125))
+
+                self.assertIsNotNone(pipeline.form_checkers[exercise].last_rep_good)
+                self.assertEqual(states[-1]["rep_count"], 0)
+                self.assertIsNone(states[-1]["last_rep_summary"])
+                self.assertEqual(pipeline.get_summary()["per_exercise_form"], {})
+
+    def test_partial_rep_does_not_change_the_previous_verdict(self):
+        pipeline = FormFitPipeline(exercise="pushup")
+        states = feed(pipeline, pushup_landmarks, rep_angles(80) + rep_angles(125))
+
+        self.assertIs(pipeline.form_checkers["pushup"].last_rep_good, False)
+        self.assertIs(states[-1]["last_rep_summary"]["good"], True)
+        stats = pipeline.get_summary()["per_exercise_form"]["pushup"]
+        self.assertEqual((stats["assessed_reps"], stats["good_form_reps"]), (1, 1))
+
+    def test_unjudged_rep_does_not_take_the_next_verdict(self):
+        def hidden_shoulders(angle):
+            landmarks = make_landmarks(angle)
+            landmarks["left_shoulder"]["visibility"] = 0.1
+            return landmarks
+
+        pipeline = FormFitPipeline(exercise="squat")
+        states = feed(pipeline, hidden_shoulders, squat_angles())
+        self.assertEqual(states[-1]["rep_count"], 1)
+        states = feed(pipeline, make_landmarks, rep_angles(125))  # partial, judged
+
+        self.assertIsNotNone(pipeline.form_checkers["squat"].last_rep_good)
+        self.assertIsNone(states[-1]["last_rep_summary"]["good"])
+        stats = pipeline.get_summary()["per_exercise_form"]["squat"]
+        self.assertEqual((stats["reps"], stats["assessed_reps"]), (1, 0))
+
+    def test_warning_smoothing_applies_to_lunges(self):
+        pipeline = FormFitPipeline(exercise="lunge")
+        raw = []
+        checker = pipeline.form_checkers["lunge"]
+        analyze = checker.analyze
+        checker.analyze = lambda *args: raw.append(analyze(*args)) or raw[-1]
+        states = feed(pipeline, lunge_landmarks, rep_angles(85), lean=45)
+
+        first_raw = next(i for i, r in enumerate(raw) if r["status"] == "warning")
+        first_shown = next(
+            i for i, s in enumerate(states) if s["form_status"] == "warning")
+        self.assertEqual(first_shown - first_raw, 4)  # shown on the 5th frame
+        self.assertIn(LungeFormChecker.MSG_LEAN, states[first_shown]["feedback_messages"])
+
+    def test_switching_keeps_per_exercise_totals_and_resets_checker(self):
+        pipeline = FormFitPipeline()
+        for exercise, (make, bottom) in REPS.items():
+            pipeline.set_exercise(exercise)
+            self.assertEqual(pipeline.get_state()["rep_count"], 0)
+            feed(pipeline, make, rep_angles(bottom))
+
+        summary = pipeline.get_summary()
+        self.assertEqual(summary["per_exercise"], {key: 1 for key in EXERCISES})
+        self.assertEqual((summary["good_form_reps"], summary["assessed_reps"]), (4, 4))
+
+        pipeline.set_exercise("squat")
+        self.assertIsNone(pipeline.form_checkers["squat"].last_rep_good)
+
+
+class RouteTests(unittest.TestCase):
+
+    def setUp(self):
+        self.client = create_app(FormFitPipeline(), None).test_client()
+
+    def test_every_route_responds(self):
+        for path in ("/", "/video_feed", "/api/state", "/api/summary", "/static/app.js"):
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                response.close()
+        self.assertEqual(self.client.post("/api/reset").status_code, 200)
+        self.assertIn("per_exercise_form", self.client.get("/api/summary").get_json())
+
+    def test_switching_between_all_exercises(self):
+        for key in EXERCISES:
+            response = self.client.post("/api/exercise", json={"exercise": key})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(self.client.get("/api/state").get_json()["exercise"], key)
+        response = self.client.post("/api/exercise", json={"exercise": "burpee"})
+        self.assertEqual(response.status_code, 400)
 
 
 if __name__ == "__main__":

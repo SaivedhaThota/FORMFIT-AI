@@ -312,7 +312,7 @@ output/landmarks.json
 
 ### Running the web app
 
-The web dashboard shows the live camera feed with a skeleton overlay, the repetition counter, movement phase, joint angle, squat form feedback and a session summary.
+The web dashboard shows the live camera feed with a skeleton overlay, the repetition counter, movement phase, joint angle, form feedback for all four exercises and a session summary.
 
 1. Activate the virtual environment (Windows PowerShell):
 
@@ -344,7 +344,7 @@ Run all tests (no webcam needed):
 python -m pytest -v
 ```
 
-`main.py` still works as a fallback OpenCV demo, and now shows squat form feedback as well.
+`main.py` still works as a fallback OpenCV demo, and shows form feedback for all four exercises as well.
 
 ## 17. Project Structure
 
