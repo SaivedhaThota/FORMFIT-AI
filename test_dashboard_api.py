@@ -9,7 +9,14 @@ from unittest import mock
 from app import CameraWorker, create_app
 from pipeline import ANGLE_TARGETS, EXERCISES, FormFitPipeline
 from test_other_form_checkers import pushup_landmarks, rep_angles
-from test_pipeline import REPS, blank_frame, feed, make_landmarks, squat_angles
+from test_pipeline import (
+    REPS,
+    blank_frame,
+    feed,
+    make_landmarks,
+    original_thresholds,
+    squat_angles,
+)
 
 
 def wait_until(condition, timeout=3.0):
@@ -37,7 +44,8 @@ class RepHistoryTests(unittest.TestCase):
         self.assertFalse(states[-1]["bottom_reached"])
 
     def test_late_verdict_updates_history_and_log(self):
-        pipeline = FormFitPipeline(exercise="pushup")
+        with original_thresholds():  # late because 165 is never reached
+            pipeline = FormFitPipeline(exercise="pushup")
         states = feed(pipeline, pushup_landmarks, rep_angles(80, top=162))
         counted = next(s for s in states if s["rep_count"] == 1)
         self.assertIsNone(counted["rep_history"][0]["good"])

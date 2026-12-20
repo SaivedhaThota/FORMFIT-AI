@@ -17,7 +17,7 @@
   }
 
   function exerciseCard([key, stats]) {
-    const issues = Object.entries(stats.feedback_counts).sort((a, b) => b[1] - a[1]).slice(0, 2);
+    const issues = FF.rankIssues(stats.feedback_counts).slice(0, 2);
     const body = issues.length
       ? `<ul class="issues">${issues.map(([message, n]) => `<li>
           <p><strong>${escapeHtml(message.split(" - ")[0])}</strong><span>${plural(n, "rep")}</span></p>
@@ -43,7 +43,25 @@
 
   function headline(score) {
     if (score === null) return "Session complete";
-    return score >= 80 ? "Strong session" : score >= 50 ? "Solid work" : "Good start";
+    if (score >= 80) return "Strong session";
+    if (score >= 50) return "Solid work";
+    return score > 0 ? "Room to improve" : "Form is the next step";
+  }
+
+  function encouragement(score) {
+    if (score === null) return "";
+    if (score >= 80) return "Keep this standard";
+    return score >= 50 ? "Over halfway there. Keep going." : "You did the reps. One fix at a time.";
+  }
+
+  function topFix(counts) {
+    const [issue] = FF.rankIssues(counts);
+    if (!issue) return "";
+    const [message, reps] = issue;
+    return `<section class="card top-fix" data-tone="warn"><span class="cue-icon">${FF.icon("flag")}</span>
+      <div><h2>Top fix for next time</h2><p class="top-fix-title">${escapeHtml(message.split(" - ")[0])}</p>
+        <p>${escapeHtml(FF.fixTip(message))}</p></div>
+      <span class="top-fix-count">${plural(reps, "rep")}</span></section>`;
   }
 
   function skeleton() {
@@ -83,8 +101,10 @@
         <div class="card stat"><h2>Total reps</h2><p>${data.total_reps}</p></div>
         <div class="card stat"><h2>Duration</h2><p>${duration(data.active_seconds)}</p></div>
         <div class="card stat stat-score" data-tone="${FF.scoreTone(score)}"><h2>Form score</h2>
-          <p>${score === null ? "--" : `${score}<small>%</small>`}</p></div>
+          <p>${score === null ? "--" : `${score}<small>%</small>`}</p>
+          <span class="stat-note">${encouragement(score)}</span></div>
       </section>
+      ${topFix(data.feedback_counts)}
       <section class="results" style="--count:${exercises.length}">${exercises.map(exerciseCard).join("")}</section>
       <section class="details">
         <article class="card bars-card"><div class="card-head"><h2>Reps per exercise</h2>

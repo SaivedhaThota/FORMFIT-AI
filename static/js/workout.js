@@ -9,6 +9,9 @@
     ready: ["Ready", "neutral", "ready"],
     not_visible: ["Not visible", "off", "eye"],
     paused: ["Paused", "neutral", "pause"],
+    clean: ["Good", "good", "check"],
+    improve: ["Needs work", "warn", "alert"],
+    done: ["Not judged", "neutral", "info"],
   };
 
   $("rep-ring").insertAdjacentHTML("afterbegin", charts.ringMarkup(6));
@@ -24,7 +27,11 @@
   let chipCount = 0;
   let shownWarnings = new Set();
   let spokenVerdicts = 0;
-  let angleGoal = null;     // latest angle from the server, null when not visible
+  let angleGoal = null;     // latest angle from the server, null when there is none
+  let angleKnown = false;   // a reading arrived in this set, so there is a value to hold
+  let angleLive = false;
+  let holdReason = "";      // why readings stopped: shown while the last value is held
+  let chartClock = 0;       // runs only while readings arrive, so the trace never empties
   let angleShown = 170;     // eased value used by the needle, number and chart
   let goalKey = "";
   let running = false;
@@ -52,6 +59,7 @@
     shownWarnings = new Set();
     spokenVerdicts = 0;
     angleGoal = null;
+    angleKnown = false;
     spark.clear();
     setText($("rep-count"), 0);
     charts.setRing($("rep-ring"), 0);
@@ -101,6 +109,7 @@
     $("cue-icon").innerHTML = icon(iconName);
     setText($("cue-title"), title);
     setText($("cue-text"), text);
+    $("cue-title").classList.toggle("long", title.length > 22);
     animate($("cue-inner"), [
       { transform: "translateX(24px)", opacity: 0 }, { transform: "none", opacity: 1 },
     ]);
@@ -197,6 +206,28 @@
     setText($("gauge-note"), `Bend to ${goal}° or less${lockout ? `, then past ${lockout}°` : ""}`);
   }
 
+  /* The card after the last rep sums up the whole set. */
+  function finish(history) {
+    const judged = history.filter((r) => r.good !== null);
+    const good = judged.filter((r) => r.good).length;
+    const score = formScore(good, judged.length);
+    if (score === null) {
+      showCue("done", "Set done", "Form couldn't be judged from this view");
+      return;
+    }
+    const clean = `${good} of ${judged.length} reps clean`;
+    if (FF.scoreTone(score) === "good") {
+      showCue("clean", "Clean set!", clean);
+      return;
+    }
+    const counts = {};
+    for (const message of judged.filter((r) => !r.good).flatMap((r) => r.messages)) {
+      counts[message] = (counts[message] || 0) + 1;
+    }
+    const [message] = FF.rankIssues(counts)[0];
+    showCue("improve", `Set done \u2014 focus on: ${shortCue(message).toLowerCase()}`, clean);
+  }
+
   // ------------------------------------------------------------------ render
   /* live = a set is under way; otherwise only the camera-related parts update. */
   function render(state, live) {
@@ -209,6 +240,7 @@
     setText($("hud-fps"), state.fps ? `${Math.round(state.fps)} fps` : "-- fps");
     setGoal(state.angle_target);
     angleGoal = state.primary_angle;
+    holdReason = state.paused ? "Paused" : "Not visible";
     if (!live) return;
 
     const history = state.rep_history;
@@ -229,23 +261,38 @@
     requestAnimationFrame(frame);
     const dt = Math.max(0, Math.min(100, now - lastFrame));
     lastFrame = now;
-    if (angleGoal !== null) angleShown += (angleGoal - angleShown) * (1 - Math.exp(-dt / 110));
+    const visible = angleGoal !== null;
+    if (visible) {
+      // Jump to the first reading after a break instead of drawing a ramp to it
+      if (!angleLive) angleShown = angleGoal;
+      angleShown += (angleGoal - angleShown) * (1 - Math.exp(-dt / 110));
+      chartClock += dt;
+      angleKnown = true;
+    } else if (angleLive) {
+      spark.push(chartClock, null);
+    }
+    angleLive = visible;
     if (now - lastDraw < 30) return;  // ~30 fps is smooth for the needle and chart
     lastDraw = now;
-    const visible = angleGoal !== null;
+    const held = angleKnown && !visible;  // keep the last reading, dimmed and labelled
     gauge.setAngle(angleShown);
-    gauge.setActive(visible);
-    setText($("angle"), visible ? Math.round(angleShown) : "--");
-    spark.push(now, visible ? angleShown : null);
-    spark.draw(now);
+    gauge.setActive(angleKnown);
+    setText($("angle"), angleKnown ? Math.round(angleShown) : "--");
+    for (const id of ["gauge", "chart"]) {
+      $(`${id}-card`).classList.toggle("held", held);
+      $(`${id}-hold`).hidden = !held;
+      if (held) setText($(`${id}-hold`), holdReason);
+    }
+    if (visible) spark.push(chartClock, angleShown);
+    spark.draw(chartClock);
   }
 
   FF.workout = {
-    begin, render, chipMarkup,
-    finish() { showCue("good", "Nice work!", "Catch your breath, then go again"); },
+    begin, render, finish, chipMarkup,
     /* No camera picture: the last state is stale, so don't coach from it. */
     offline() {
       angleGoal = null;
+      holdReason = "No camera";
       $("stage").dataset.state = "hidden";
       $("hint").hidden = true;
       setPhase(null);

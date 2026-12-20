@@ -5,6 +5,7 @@ import math
 import threading
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 
@@ -13,6 +14,8 @@ from movement_analysis.bicep_curl_form_checker import BicepCurlFormChecker
 from movement_analysis.lunge_form_checker import LungeFormChecker
 from movement_analysis.pushup_form_checker import PushupFormChecker
 from pipeline import (
+    ANGLE_TARGETS,
+    CHECKER_SETTINGS,
     EXERCISES,
     FORM_CHECKERS,
     FormFitPipeline,
@@ -245,6 +248,11 @@ REPS = {
 }
 
 
+def original_thresholds():
+    """Use the checkers' own angles, as if the pipeline did not override them."""
+    return mock.patch.dict(CHECKER_SETTINGS, clear=True)
+
+
 def feed(pipeline, make, angles, **kwargs):
     """Run every angle through the pipeline and return all states."""
     return [
@@ -294,15 +302,17 @@ class FormCheckerWiringTests(unittest.TestCase):
                 json.dumps(summary)
 
     def test_late_pushup_verdict_is_attached_to_the_counted_rep(self):
-        states = self.assert_bad_rep(
-            "pushup", PushupFormChecker.MSG_LOCKOUT, rep_angles(80, top=162))
+        with original_thresholds():
+            states = self.assert_bad_rep(
+                "pushup", PushupFormChecker.MSG_LOCKOUT, rep_angles(80, top=162))
         counted = next(s for s in states if s["rep_count"] == 1)
         # Not judged yet on the frame where the counter goes up
         self.assertIsNone(counted["last_rep_summary"]["good"])
 
     def test_curl_not_extended_is_recorded(self):
-        self.assert_bad_rep(
-            "bicep_curl", BicepCurlFormChecker.MSG_EXTEND, rep_angles(35, top=152))
+        with original_thresholds():
+            self.assert_bad_rep(
+                "bicep_curl", BicepCurlFormChecker.MSG_EXTEND, rep_angles(35, top=152))
 
     def test_lunge_chest_down_is_recorded(self):
         self.assert_bad_rep(
@@ -371,6 +381,61 @@ class FormCheckerWiringTests(unittest.TestCase):
 
         pipeline.set_exercise("squat")
         self.assertIsNone(pipeline.form_checkers["squat"].last_rep_good)
+
+
+class CheckerSettingsTests(unittest.TestCase):
+    """See docs/form_threshold_review.md."""
+
+    def test_real_camera_straight_arm_angles_pass(self):
+        # 2D angles of straight arms peak here; these reps used to be flagged
+        for exercise, bottom, top in (("pushup", 80, 162), ("bicep_curl", 35, 152)):
+            with self.subTest(exercise=exercise):
+                pipeline = FormFitPipeline(exercise=exercise)
+                feed(pipeline, REPS[exercise][0], rep_angles(bottom, top=top) * 5)
+                stats = pipeline.get_summary()["per_exercise_form"][exercise]
+                self.assertEqual((stats["reps"], stats["good_form_reps"]), (5, 5))
+                self.assertEqual(stats["feedback_counts"], {})
+
+    def test_other_rules_still_apply(self):
+        for exercise, bottom, message in (
+                ("pushup", 98, PushupFormChecker.MSG_DEPTH),
+                ("bicep_curl", 57, BicepCurlFormChecker.MSG_CURL)):
+            pipeline = FormFitPipeline(exercise=exercise)
+            state = feed(pipeline, REPS[exercise][0], rep_angles(bottom))[-1]
+            self.assertEqual(state["last_rep_summary"]["messages"], [message])
+
+    def test_slow_lockout_is_judged_after_the_arm_is_straight(self):
+        # Passes 160 at once but needs over ten more frames to reach 165
+        slow = [172] * 8 + list(range(170, 80, -5)) + [80] * 6 + list(range(85, 160, 5))
+        slow += [161] * 16 + [168] * 8
+        results = []
+        for settings in ({}, {"TOP_FRAMES": CHECKER_SETTINGS["pushup"]["TOP_FRAMES"]}):
+            with mock.patch.dict(CHECKER_SETTINGS, {"pushup": settings}):
+                pipeline = FormFitPipeline(exercise="pushup")
+            state = feed(pipeline, pushup_landmarks, slow)[-1]
+            self.assertEqual(state["rep_count"], 1)
+            results.append(state["last_rep_summary"]["good"])
+        self.assertEqual(results, [False, True])
+
+    def test_settings_survive_reset_and_match_the_gauge(self):
+        pipeline = FormFitPipeline()
+        for exercise, settings in CHECKER_SETTINGS.items():
+            pipeline.set_exercise(exercise)
+            pipeline.reset()
+            for name, value in settings.items():
+                self.assertEqual(getattr(pipeline.form_checkers[exercise], name), value)
+        self.assertEqual(ANGLE_TARGETS["pushup"], {"target": 95, "lockout": 160})
+        self.assertEqual(ANGLE_TARGETS["bicep_curl"], {"target": 50, "lockout": 150})
+
+    def test_team_module_defaults_are_not_modified(self):
+        FormFitPipeline()
+        self.assertEqual(PushupFormChecker.LOCKOUT_ANGLE, 165)
+        self.assertEqual(BicepCurlFormChecker.EXTENSION_TARGET_ANGLE, 160)
+
+    def test_unknown_setting_is_rejected(self):
+        with mock.patch.dict(CHECKER_SETTINGS, {"squat": {"RENAMED": 1}}):
+            with self.assertRaises(AttributeError):
+                FormFitPipeline()
 
 
 class RouteTests(unittest.TestCase):

@@ -1,8 +1,6 @@
 /* Exercise illustrations: small articulated figures posed with inverse kinematics. */
 (() => {
   "use strict";
-  const { EXERCISES } = FF;
-
   const lerp = (a, b, t) => a + (b - a) * t;
   const mix = (p, q, t) => [lerp(p[0], q[0], t), lerp(p[1], q[1], t)];
 
@@ -108,7 +106,7 @@
     const pose = POSES[exercise];
     svg.setAttribute("viewBox", "0 -6 220 194");
     svg.innerHTML = `<ellipse class="ground" cx="112" cy="182" rx="98" ry="5"/>
-      <g class="ghost">${bodyMarkup(pose(0))}</g><g class="figure"></g>`;
+      <g class="figure"></g>`;
     const figure = svg.querySelector(".figure");
     const move = (t = REST[exercise] ?? 1) => { const p = pose(t); figure.innerHTML = bodyMarkup(p) + jointMarkup(p); };
     move();
@@ -128,14 +126,6 @@
     return `${d}Z`;
   }
 
-  const FRONT_HALF = [
-    [100, 10], [120, 18], [127, 42], [119, 64], [112, 74], [116, 86], [142, 95], [157, 112],
-    [163, 150], [170, 196], [174, 234], [168, 250], [158, 240], [152, 202], [143, 158],
-    [139, 146], [136, 188], [142, 228], [143, 282], [136, 332], [133, 388], [142, 408],
-    [134, 417], [114, 416], [111, 396], [110, 338], [107, 284],
-  ];
-  const FRONT = [...FRONT_HALF, [100, 250],
-    ...FRONT_HALF.slice(1).reverse().map(([x, y]) => [200 - x, y])];
   const SIDE = [
     [104, 10], [124, 18], [130, 40], [126, 60], [114, 72], [114, 84], [126, 102], [130, 140],
     [126, 190], [130, 230], [128, 282], [120, 332], [114, 390], [140, 406], [140, 417],
@@ -151,7 +141,7 @@
 
   function silhouette(exercise) {
     const plank = exercise === "pushup";
-    const points = plank ? PLANK : EXERCISES[exercise].view === "Front" ? FRONT : SIDE;
+    const points = plank ? PLANK : SIDE;  // every exercise is filmed from the side
     return `<svg viewBox="${plank ? "0 20 418 180" : "0 0 200 428"}" aria-hidden="true">
       <path class="silhouette" d="${smooth(points)}"/></svg>`;
   }

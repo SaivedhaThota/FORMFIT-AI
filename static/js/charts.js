@@ -63,6 +63,7 @@
   function createSparkline(canvas, seconds = 10) {
     const ctx = canvas.getContext("2d");
     let width = 0, height = 0, scale = 1, samples = [], target = null;
+    // `now` is the caller's clock: stop advancing it and the trace stays in place
 
     new ResizeObserver(([entry]) => {
       scale = Math.min(window.devicePixelRatio || 1, 2);
@@ -118,7 +119,7 @@
         ctx.beginPath();
         let drawing = false;
         for (const [t, a] of samples) {
-          if (a === null) { drawing = false; continue; }  // body not visible: leave a gap
+          if (a === null) { drawing = false; continue; }  // readings stopped here: break the line
           if (drawing) ctx.lineTo(x(t), y(a)); else ctx.moveTo(x(t), y(a));
           drawing = true;
         }

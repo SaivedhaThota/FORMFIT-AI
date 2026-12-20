@@ -2,8 +2,9 @@
 .start {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
-  gap: 2rem;
-  padding: 1.5rem 4rem 1rem;
+  gap: 1.75rem;
+  min-height: 0;
+  padding: 1rem 4rem 0.5rem;
 }
 
 .hero { display: grid; grid-template-columns: 1.15fr 1fr; align-items: center; gap: 4rem; }
@@ -48,7 +49,7 @@
 }
 
 /* Exercise cards */
-.cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1.5rem; }
+.cards { display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: minmax(0, 1fr); gap: 1.5rem; min-height: 0; }
 .exercise-card {
   position: relative; display: flex; flex-direction: column; min-height: 0;
   padding: 1.5rem; border: 0; border-radius: 2rem; text-align: left; color: var(--ink);
@@ -72,7 +73,7 @@
 .card-muscles { margin-top: 0.25rem; font-size: 1.125rem; font-weight: 600; color: #8dffbe; }
 .card-tip { margin-top: 0.5rem; font-size: 1.125rem; line-height: 1.4; color: var(--muted); }
 
-.art { flex: 1; width: 100%; min-height: 10rem; height: 0; margin: 0.5rem 0 1rem; opacity: 0.72; transition: opacity 0.35s; }
+.art { flex: 1; width: 100%; min-height: 6rem; height: 0; margin: 0.5rem 0 1rem; opacity: 0.72; transition: opacity 0.35s; }
 .exercise-card:hover .art, .exercise-card[aria-checked="true"] .art { opacity: 1; }
 .art .limb { fill: none; stroke: url(#g-body); stroke-linecap: round; stroke-linejoin: round; }
 .art .far { opacity: 0.45; }
@@ -80,7 +81,6 @@
 .art .work { stroke: var(--accent); }
 .art .head { fill: #f4faf7; }
 .art .weight { fill: #2b3a32; stroke: #f4faf7; stroke-width: 2.5; }
-.art .ghost { opacity: 0.1; }
 .art .ground { fill: rgba(0, 0, 0, 0.4); }
 .art .angle-arc { fill: none; stroke: #fff; stroke-width: 2; stroke-dasharray: 3 4; stroke-linecap: round; }
 .art .joint { fill: #fff; }

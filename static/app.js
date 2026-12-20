@@ -195,8 +195,8 @@
     setStage("complete");
     setText($("complete-text"), result);
     voice.say("Set complete");
-    FF.confetti();
-    workout.finish();
+    if (FF.scoreTone(score) === "good") FF.confetti();
+    workout.finish(state.rep_history);
     api("/api/pause", { paused: true }).catch(() => {});
   }
 

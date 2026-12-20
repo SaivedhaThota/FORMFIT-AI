@@ -39,6 +39,28 @@ FORM_CHECKERS = {
     "lunge": LungeFormChecker,
 }
 
+# Overrides for the checkers' documented tunable thresholds, until the team settles
+# on shared values (see docs/form_threshold_review.md). The checker files are not
+# changed. The analyzers count a rep once the smoothed elbow passes 160 (push-up) or
+# 150 degrees (curl); the checkers' own 165 and 160 failed reps that were counted.
+# With these values every counted rep passes the two straight-arm checks. The longer
+# judging window (frames) gives slow lock-outs time if the angles are raised again.
+CHECKER_SETTINGS = {
+    "pushup": {"LOCKOUT_ANGLE": 160, "TOP_FRAMES": 20},
+    "bicep_curl": {"EXTENSION_TARGET_ANGLE": 150, "BOTTOM_FRAMES": 20},
+}
+
+
+def make_checker(exercise):
+    """Create the form checker for an exercise with the pipeline's settings applied."""
+    checker = FORM_CHECKERS[exercise]()
+    for name, value in CHECKER_SETTINGS.get(exercise, {}).items():
+        if not hasattr(checker, name):
+            raise AttributeError(f"{type(checker).__name__} has no setting {name}")
+        setattr(checker, name, value)  # on the instance, so reset() keeps it
+    return checker
+
+
 # Phase between reps, as reported by each analyzer (lower case)
 REST_PHASES = {
     "squat": "standing",
@@ -47,21 +69,26 @@ REST_PHASES = {
     "lunge": "standing",
 }
 
-# Joint-angle goals shown by the dashboard, read from the form checkers so the
-# display always matches the rule that is applied.
+# Joint-angle goals shown by the dashboard: (bend setting, straighten setting), read
+# from the configured checkers so the display always matches the rule that is applied.
 # target: bend the joint to this angle or lower; lockout: straighten to at least this
-ANGLE_TARGETS = {
-    "squat": {"target": SquatFormChecker.DEPTH_TARGET_ANGLE, "lockout": None},
-    "pushup": {
-        "target": PushupFormChecker.DEPTH_TARGET_ANGLE,
-        "lockout": PushupFormChecker.LOCKOUT_ANGLE,
-    },
-    "bicep_curl": {
-        "target": BicepCurlFormChecker.CURL_TARGET_ANGLE,
-        "lockout": BicepCurlFormChecker.EXTENSION_TARGET_ANGLE,
-    },
-    "lunge": {"target": LungeFormChecker.DEPTH_TARGET_ANGLE, "lockout": None},
+_TARGET_SETTINGS = {
+    "squat": ("DEPTH_TARGET_ANGLE", None),
+    "pushup": ("DEPTH_TARGET_ANGLE", "LOCKOUT_ANGLE"),
+    "bicep_curl": ("CURL_TARGET_ANGLE", "EXTENSION_TARGET_ANGLE"),
+    "lunge": ("DEPTH_TARGET_ANGLE", None),
 }
+
+
+def angle_target(exercise, checker):
+    bend, straighten = _TARGET_SETTINGS[exercise]
+    return {
+        "target": getattr(checker, bend),
+        "lockout": getattr(checker, straighten) if straighten else None,
+    }
+
+
+ANGLE_TARGETS = {key: angle_target(key, make_checker(key)) for key in EXERCISES}
 
 MSG_GOOD = "Good form!"
 MSG_NOT_VISIBLE = "Keep your full body visible"
@@ -108,7 +135,7 @@ class FormFitPipeline:
 
         self.selector = ExerciseSelector()
         self.counter = RepetitionCounter()
-        self.form_checkers = {key: cls() for key, cls in FORM_CHECKERS.items()}
+        self.form_checkers = {key: make_checker(key) for key in FORM_CHECKERS}
         self.warning_persist_frames = warning_persist_frames
 
         key = normalize_exercise(exercise)

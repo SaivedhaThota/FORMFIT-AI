@@ -17,4 +17,6 @@ body { display: block; }
 .ring-track { stroke: #ddd; }
 .chip { color: #111; }
 .chip[data-tone="good"], .chip[data-tone="warn"] { color: #fff; }
-.footer { padding-top: 2rem; }
+.footer { height: auto; padding-top: 2rem; }
+.top-fix { background: none; border-color: var(--warn); }
+.top-fix .cue-icon { display: none; }

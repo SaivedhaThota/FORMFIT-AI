@@ -4,10 +4,10 @@ window.FF = (() => {
 
   const EXERCISES = {
     squat: {
-      label: "Squat", view: "Front", joint: "Knee", muscles: "Quads · Glutes · Core",
+      label: "Squat", view: "Side", joint: "Knee", muscles: "Quads · Glutes · Core",
       tip: "Sit back and keep your chest proud.",
       phases: ["Standing", "Lowering", "Bottom", "Returning"],
-      guide: "Face the camera and step back until your whole body fits",
+      guide: "Turn side-on and step back until your whole body fits",
     },
     pushup: {
       label: "Push-up", view: "Side", joint: "Elbow", muscles: "Chest · Triceps · Core",
@@ -114,11 +114,14 @@ window.FF = (() => {
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
   const shortCue = (message) => (CUES[message] || [message.split(" - ")[0]])[0];
   const fixTip = (message) => (CUES[message] || [0, "Slow down and focus on this for your next set."])[1];
-  const scoreTone = (score) =>
-    score === null ? "neutral" : score >= 80 ? "good" : score >= 50 ? "warn" : "bad";
+  /* Never red: a low form score is something to work on, not an error. */
+  const scoreTone = (score) => (score === null ? "neutral" : score >= 80 ? "good" : "warn");
+
+  /* Issues of a {message: reps} object as [message, reps], most common first. */
+  const rankIssues = (counts) => Object.entries(counts).sort((a, b) => b[1] - a[1]);
 
   return {
     EXERCISES, $, escapeHtml, icon, api, setText, store, reducedMotion, animate,
-    formScore, plural, shortCue, fixTip, scoreTone,
+    formScore, plural, shortCue, fixTip, scoreTone, rankIssues,
   };
 })();

@@ -119,7 +119,7 @@
       <div class="overlay position" id="position" hidden>
         <div class="position-figure" id="position-figure"></div>
         <div class="position-card">
-          <span class="view-chip" id="position-view">Best view: Front</span>
+          <span class="view-chip" id="position-view">Best view: Side</span>
           <p id="position-text"></p>
           <div class="position-progress"><i></i></div>
           <button class="btn btn-small" id="skip-btn" type="button">Skip check</button>
@@ -172,8 +172,8 @@
         <span class="badge" id="badge">Ready</span>
       </article>
 
-      <article class="card gauge-card">
-        <h2 id="gauge-title">Knee angle</h2>
+      <article class="card gauge-card" id="gauge-card">
+        <div class="reading-head"><h2 id="gauge-title">Knee angle</h2><span class="hold-tag" id="gauge-hold" hidden></span></div>
         <div class="gauge-wrap">
           <svg class="gauge" id="gauge" aria-hidden="true"></svg>
           <span class="gauge-value"><span id="angle">--</span><sup>°</sup></span>
@@ -181,8 +181,8 @@
         <p class="gauge-note" id="gauge-note"></p>
       </article>
 
-      <article class="card chart-card">
-        <h2>Last 10 seconds</h2>
+      <article class="card chart-card" id="chart-card">
+        <div class="reading-head"><h2>Last 10 seconds</h2><span class="hold-tag" id="chart-hold" hidden></span></div>
         <div class="chart-wrap"><canvas id="chart" role="img" aria-label="Joint angle over the last ten seconds"></canvas></div>
       </article>
     </section>
