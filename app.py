@@ -33,6 +33,7 @@ class CameraWorker(threading.Thread):
         self.error = None
 
         self._stop_event = threading.Event()
+        self._retry_event = threading.Event()
         self._condition = threading.Condition()
         self._jpeg = None
         self._frame_id = 0
@@ -59,6 +60,23 @@ class CameraWorker(threading.Thread):
         return None
 
     def run(self):
+        """Run the camera until shutdown; after an error, wait for retry()."""
+        while not self._stop_event.is_set():
+            self._run_camera()
+            self._retry_event.wait()
+            self._retry_event.clear()
+
+    def retry(self):
+        """Reopen the camera after an error. Returns False if nothing was wrong."""
+        if self.error is None or not self.is_alive():
+            return False
+        with self._condition:
+            self._jpeg = None
+        self.error = None
+        self._retry_event.set()
+        return True
+
+    def _run_camera(self):
         consecutive_failures = 0
         try:
             self._capture = self._open_camera()
@@ -76,7 +94,10 @@ class CameraWorker(threading.Thread):
                 if not ok or frame is None:
                     consecutive_failures += 1
                     if consecutive_failures > 100:
-                        self.error = "The camera stopped sending frames. Restart app.py."
+                        self.error = (
+                            "The camera stopped sending frames. Check that it is "
+                            "connected, then retry."
+                        )
                         print(self.error)
                         break
                     time.sleep(0.02)
@@ -112,7 +133,9 @@ class CameraWorker(threading.Thread):
     # ------------------------------------------------------------ consumers
     @property
     def running(self):
-        return self.is_alive() and not self._stop_event.is_set()
+        return (
+            self.is_alive() and not self._stop_event.is_set() and self.error is None
+        )
 
     def wait_for_frame(self, last_id, timeout=1.0):
         with self._condition:
@@ -124,6 +147,7 @@ class CameraWorker(threading.Thread):
 
     def shutdown(self, timeout=3.0):
         self._stop_event.set()
+        self._retry_event.set()
         with self._condition:
             self._condition.notify_all()
         if self.is_alive():
@@ -175,12 +199,27 @@ def create_app(pipeline, worker):
                 "error": f"Unknown exercise: {name!r}",
                 "allowed": list(EXERCISES),
             }), 400
+        if data.get("paused") is True:  # set up the exercise without counting yet
+            pipeline.set_paused(True)
         return jsonify({"ok": True, "exercise": pipeline.exercise})
 
     @app.route("/api/reset", methods=["POST"])
     def api_reset():
         pipeline.reset()
         return jsonify({"ok": True})
+
+    @app.route("/api/pause", methods=["POST"])
+    def api_pause():
+        paused = (request.get_json(silent=True) or {}).get("paused")
+        if not isinstance(paused, bool):
+            return jsonify({"ok": False, "error": "paused must be true or false"}), 400
+        return jsonify({"ok": True, "paused": pipeline.set_paused(paused)})
+
+    @app.route("/api/camera/retry", methods=["POST"])
+    def api_camera_retry():
+        if worker is None:
+            return jsonify({"ok": False, "error": "Camera not started"}), 503
+        return jsonify({"ok": True, "retrying": worker.retry()})
 
     @app.route("/api/summary")
     def api_summary():

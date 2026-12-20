@@ -1,278 +1,420 @@
+/* Entry point: screen flow, polling, buttons and keyboard shortcuts. */
 (() => {
   "use strict";
+  const { $, EXERCISES, api, setText, store, icon, toast, workout, voice } = FF;
 
   const POLL_MS = 200;
-  const LABELS = { squat: "Squat", pushup: "Push-up", bicep_curl: "Bicep Curl", lunge: "Lunge" };
-  const BADGES = {
-    good: ["Good", "badge-good"],
-    warning: ["Check form", "badge-warning"],
-    unavailable: ["Not assessed", "badge-unavailable"],
-    not_visible: ["Not visible", "badge-unavailable"],
-  };
+  const VISIBLE_MS = 1000;        // body must stay in view this long before the countdown
+  const VERDICT_WAIT_MS = 1500;   // the last rep's form verdict can arrive a little late
+  const KEYS = Object.keys(EXERCISES);
+  const TARGETS = [5, 10, 15, 20, 0];  // 0 = free
 
-  const $ = (id) => document.getElementById(id);
-  const el = {
-    reps: $("rep-count"),
-    phase: $("phase"),
-    angle: $("angle"),
-    angleLabel: $("angle-label"),
-    badge: $("form-badge"),
-    formCard: document.querySelector(".form-card"),
-    messages: $("messages"),
-    lastRep: $("last-rep"),
-    hudExercise: $("hud-exercise"),
-    hudFps: $("hud-fps"),
-    connection: $("connection"),
-    connectionText: $("connection-text"),
-    alert: $("camera-alert"),
-    alertText: $("camera-alert-text"),
-    video: $("video"),
-    placeholder: $("video-placeholder"),
-    dialog: $("summary-dialog"),
-    summaryBody: $("summary-body"),
-  };
-
-  el.placeholderText = el.placeholder.querySelector("p");
-  const streamUrl = el.video.dataset.src || "/video_feed";
+  let screen = "start";           // start | workout | summary
+  let stage = "idle";             // idle | position | countdown | active | paused | finishing | complete
+  let selected = KEYS[0];
+  let target = Number(store.get("target", 10));
+  if (!TARGETS.includes(target)) target = 10;
+  let freshSession = true;        // the next GO clears the whole session, not just the set
+  let visibleSince = null;
+  let targetReachedAt = 0;
+  let flow = 0;                   // changes whenever the flow moves on; stale steps check it
+  let epoch = 0;                  // changes on reset or pause; older poll answers are dropped
+  let polling = false;
+  let online = null;
+  let cameraError = null;
   let streamStarted = false;
 
-  let lastReps = null;
-  let lastMessagesKey = "";
-  let lastRepKey = "";
-  let pending = false;
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  // ---------------------------------------------------------------- helpers
-  function escapeHtml(text) {
-    return String(text).replace(/[&<>"']/g, (c) => ({
-      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-    })[c]);
+  // ----------------------------------------------------------------- screens
+  function show(name) {
+    screen = name;
+    document.body.dataset.screen = name;
+    for (const key of ["start", "workout", "summary"]) $(`screen-${key}`).hidden = key !== name;
+    workout.run(name === "workout");
+    updatePresentation();
+    scrollTo(0, 0);
+    if (name === "summary") $("summary-title").focus({ preventScroll: true });
   }
 
-  async function api(path, options = {}) {
-    const response = await fetch(path, {
-      headers: { "Content-Type": "application/json" },
-      cache: "no-store",
-      ...options,
+  function setStage(name) {
+    stage = name;
+    flow += 1;
+    document.body.dataset.stage = name;
+    for (const id of ["position", "countdown", "paused", "complete"]) $(id).hidden = name !== id;
+    if (name !== "active") $("hint").hidden = true;
+    const paused = name === "paused";
+    $("pause-btn").innerHTML = `${icon(paused ? "play" : "pause")}${paused ? "Resume" : "Pause"}`;
+    $("pause-btn").disabled = name !== "active" && !paused;
+    $("reset-btn").disabled = !["active", "paused", "complete"].includes(name);
+    return flow;
+  }
+
+  // ------------------------------------------------------------ start screen
+  const moveArt = {};
+  $("cards").innerHTML = KEYS.map((key, i) => {
+    const info = EXERCISES[key];
+    return `<button type="button" class="exercise-card" role="radio" data-exercise="${key}" aria-checked="false">
+      <span class="card-top"><span class="view-chip">Best view: ${info.view}</span><kbd>${i + 1}</kbd></span>
+      <svg class="art" aria-hidden="true"></svg>
+      <span class="card-name">${info.label}</span>
+      <span class="card-muscles">${info.muscles}</span>
+      <span class="card-tip">${info.tip}</span></button>`;
+  }).join("");
+  document.querySelectorAll(".exercise-card").forEach((card) => {
+    const key = card.dataset.exercise;
+    moveArt[key] = FF.art.mount(card.querySelector(".art"), key);
+    card.addEventListener("click", () => select(key));
+  });
+
+  function select(key) {
+    if (key !== selected) moveArt[selected]();
+    selected = key;
+    document.querySelectorAll(".exercise-card").forEach((card) => {
+      const on = card.dataset.exercise === key;
+      card.setAttribute("aria-checked", on);
+      card.tabIndex = on ? 0 : -1;
     });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-    return data;
+    document.querySelectorAll(".switch-btn").forEach((b) =>
+      b.setAttribute("aria-pressed", b.dataset.exercise === key));
+    setText($("start-name"), EXERCISES[key].label);
   }
 
-  function setActiveExercise(key) {
-    document.querySelectorAll(".exercise-btn").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.exercise === key);
+  function chooseTarget(value) {
+    target = value;
+    store.set("target", value);
+    $("targets").style.setProperty("--index", TARGETS.indexOf(value));
+    document.querySelectorAll("#targets button").forEach((b) => {
+      const on = Number(b.dataset.target) === value;
+      b.setAttribute("aria-checked", on);
+      b.tabIndex = on ? 0 : -1;
     });
-    el.hudExercise.textContent = LABELS[key] || key;
   }
 
-  function setConnection(online) {
-    el.connection.classList.toggle("online", online);
-    el.connection.classList.toggle("offline", !online);
-    el.connectionText.textContent = online ? "Live" : "Server offline";
+  /* Arrow keys move inside a radio group, as screen-reader users expect. */
+  function arrowKeys(group) {
+    group.addEventListener("keydown", (event) => {
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+      if (!step) return;
+      event.preventDefault();
+      const items = [...group.querySelectorAll("[role=radio]")];
+      const next = items[(items.indexOf(document.activeElement) + step + items.length) % items.length];
+      next.click();
+      next.focus();
+    });
   }
 
-  // ----------------------------------------------------------------- render
-  function render(state) {
-    setActiveExercise(state.exercise);
-
-    // Reps (with a little bump animation when it goes up)
-    if (lastReps !== null && state.rep_count > lastReps) {
-      el.reps.classList.remove("bump");
-      void el.reps.offsetWidth;
-      el.reps.classList.add("bump");
-    }
-    lastReps = state.rep_count;
-    el.reps.textContent = state.rep_count;
-
-    el.phase.textContent = state.movement_phase || "—";
-    el.angleLabel.textContent = `${state.angle_label || "Joint"} angle`;
-    el.angle.textContent =
-      state.primary_angle === null || state.primary_angle === undefined
-        ? "—"
-        : Math.round(state.primary_angle);
-
-    // Form badge + messages
-    const status = BADGES[state.form_status] ? state.form_status : "unavailable";
-    const [badgeText, badgeClass] =
-      BADGES[state.landmarks_visible === false ? "not_visible" : status];
-    el.badge.textContent = badgeText;
-    el.badge.className = `badge ${badgeClass}`;
-    el.formCard.classList.remove("status-good", "status-warning", "status-unavailable");
-    el.formCard.classList.add(`status-${status}`);
-
-    const messages = state.feedback_messages || [];
-    const messagesKey = messages.join("|");
-    if (messagesKey !== lastMessagesKey) {
-      el.messages.innerHTML = messages.map((m) => `<li>${escapeHtml(m)}</li>`).join("");
-      lastMessagesKey = messagesKey;
-    }
-
-    renderLastRep(state.last_rep_summary);
-
-    el.hudFps.textContent = state.fps ? `${state.fps.toFixed(0)} fps` : "— fps";
-
-    // Camera status drives the placeholder (MJPEG <img> load events are unreliable)
-    if (state.camera_error) {
-      el.alertText.textContent = state.camera_error;
-      el.alert.hidden = false;
-    } else {
-      el.alert.hidden = true;
-    }
-    updateVideo(state);
+  // The selected card performs its rep
+  function animateArt(now) {
+    if (screen === "start" && !FF.reducedMotion.matches) moveArt[selected]((1 - Math.cos(now / 560)) / 2);
+    requestAnimationFrame(animateArt);
   }
 
-  function updateVideo(state) {
-    const live = !state.camera_error && state.camera_running !== false && state.fps > 0;
-
-    if (live) {
-      // Start (or restart) the stream if it was never started or was stopped
-      if (!streamStarted) startStream();
-      el.placeholder.hidden = true;
-    } else {
-      el.placeholderText.textContent = state.camera_error
-        ? "Camera unavailable"
-        : "Waiting for camera…";
-      el.placeholder.hidden = false;
-      if (state.camera_error) streamStarted = false;
+  // ------------------------------------------------------------ workout flow
+  /* Positioning check, then countdown, then a clean set. */
+  async function prepare(key) {
+    select(key);
+    workout.begin(key, target);
+    const info = EXERCISES[key];
+    $("position-figure").innerHTML = FF.art.silhouette(key);
+    setText($("position-view"), `Best view: ${info.view}`);
+    setText($("position-text"), info.guide);
+    $("position").classList.remove("seen");
+    visibleSince = null;
+    voice.stop();
+    const mine = setStage("position");
+    if (screen !== "workout") show("workout");
+    epoch += 1;
+    try {
+      // Paused: movements while getting into position must not count as reps
+      await api("/api/exercise", { exercise: key, paused: true });
+      epoch += 1;
+    } catch (error) {
+      if (mine === flow) serverProblem(error);
     }
+  }
+
+  async function countdown() {
+    const mine = setStage("countdown");
+    const number = $("countdown-number");
+    for (const step of ["3", "2", "1", "GO"]) {
+      setText(number, step);
+      number.classList.toggle("go", step === "GO");
+      voice.say(step === "GO" ? "Go" : step);
+      FF.animate(number, [
+        { transform: "scale(1.9)", opacity: 0 }, { transform: "scale(1)", opacity: 1, offset: 0.3 },
+        { transform: "scale(.94)", opacity: 1, offset: 0.8 }, { transform: "scale(.7)", opacity: 0 },
+      ], { duration: 850 });
+      if (step === "GO") break;
+      await wait(840);
+      if (mine !== flow) return;
+    }
+    // A clean start: both calls also resume counting
+    try {
+      await (freshSession ? api("/api/reset", {}) : api("/api/exercise", { exercise: selected }));
+    } catch (error) {
+      if (mine !== flow) return;
+      serverProblem(error);
+      setStage("idle");
+      show("start");
+      return;
+    }
+    epoch += 1;
+    if (mine !== flow) return;
+    freshSession = false;
+    await wait(500);
+    if (mine === flow) setStage("active");
+  }
+
+  async function setPaused(paused) {
+    const mine = setStage(paused ? "paused" : "active");
+    voice.stop();
+    epoch += 1;
+    try {
+      await api("/api/pause", { paused });
+      epoch += 1;
+    } catch (error) {
+      if (mine !== flow) return;
+      setStage(paused ? "active" : "paused");
+      serverProblem(error);
+    }
+  }
+
+  function checkTarget(state) {
+    if (stage === "active" && target && state.rep_count >= target) {
+      setStage("finishing");
+      targetReachedAt = performance.now();
+    }
+    if (stage !== "finishing") return;
+    const last = state.rep_history[target - 1];
+    if (last?.good === null && performance.now() - targetReachedAt < VERDICT_WAIT_MS) return;
+
+    const judged = state.rep_history.filter((r) => r.good !== null);
+    const score = FF.formScore(judged.filter((r) => r.good).length, judged.length);
+    const result = `${state.rep_count} reps${score === null ? "" : `, ${score}% good form`}`;
+    setStage("complete");
+    setText($("complete-text"), result);
+    voice.say("Set complete");
+    FF.confetti();
+    workout.finish();
+    api("/api/pause", { paused: true }).catch(() => {});
+  }
+
+  function endSession() {
+    if (screen !== "workout") return;
+    setStage("idle");
+    voice.stop();
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    if (freshSession) {  // ended before the first GO: nothing to summarise
+      show("start");
+      return;
+    }
+    FF.summary.skeleton();
+    show("summary");
+    loadSummary();
+  }
+
+  async function loadSummary() {
+    const mine = flow;
+    try {
+      await api("/api/pause", { paused: true });
+      const data = await api("/api/summary");
+      if (mine === flow) FF.summary.render(data);
+    } catch (error) {
+      if (mine !== flow) return;
+      toast({ id: "summary", tone: "bad", title: "Couldn't load your summary", text: error.message, duration: 0,
+        action: { label: "Retry", run: () => { FF.dismissToast("summary"); loadSummary(); } } });
+    }
+  }
+
+  function newSession() {
+    setStage("idle");
+    freshSession = true;
+    FF.dismissToast("summary");
+    api("/api/reset", {}).catch(serverProblem);
+    show("start");
+  }
+
+  // ------------------------------------------------------- camera and server
+  function serverProblem(error) {
+    toast({ id: "server", tone: "bad", title: "FormFit didn't respond", text: error.message });
+  }
+
+  function retryCamera() {
+    FF.dismissToast("camera");
+    api("/api/camera/retry", {}).then(() => { cameraError = null; }, serverProblem);
+  }
+
+  function setStatus(tone, text) {
+    $("status").dataset.tone = tone;
+    setText($("status-text"), text);
+  }
+
+  function showPlaceholder(text) {
+    $("video-placeholder").hidden = text === null;
+    if (text !== null) setText($("placeholder-text"), text);
   }
 
   function startStream() {
-    // Cache-busting query so the browser never reuses a stale/finished stream
-    el.video.src = `${streamUrl}?t=${Date.now()}`;
+    // Cache-busting query so the browser never reuses a finished stream
+    $("video").src = `${$("video").dataset.src}?t=${Date.now()}`;
     streamStarted = true;
   }
 
-  function renderLastRep(summary) {
-    const key = JSON.stringify(summary);
-    if (key === lastRepKey) return;
-    lastRepKey = key;
-
-    if (!summary) {
-      el.lastRep.className = "last-rep muted";
-      el.lastRep.textContent = "No reps yet";
-      return;
+  function updateCamera(state) {
+    const error = state.camera_error;
+    const live = !error && state.camera_running !== false && state.fps > 0;
+    if (error && error !== cameraError) {
+      toast({ id: "camera", tone: "bad", title: "Camera problem", text: error, duration: 0,
+        action: { label: "Retry", run: retryCamera } });
+    } else if (!error && cameraError) {
+      FF.dismissToast("camera");
     }
+    cameraError = error;
+    if (error) streamStarted = false;
+    else if (live && !streamStarted) startStream();
 
-    el.lastRep.className = "last-rep";
-    let verdict;
-    if (summary.good === true) verdict = `<span class="good-text">Rep ${summary.rep}: good form</span>`;
-    else if (summary.good === false) verdict = `<span class="warn-text">Rep ${summary.rep}: needs work</span>`;
-    else verdict = `<span>Rep ${summary.rep} counted</span>`;
-
-    const issues = (summary.messages || []).filter((m) => !m.startsWith("Last rep:"));
-    const list = summary.good === false && issues.length
-      ? `<ul>${issues.map((m) => `<li>${escapeHtml(m)}</li>`).join("")}</ul>`
-      : "";
-    el.lastRep.innerHTML = verdict + list;
+    showPlaceholder(live ? null : error ? "Camera unavailable" : "Starting camera");
+    $("hud-live").classList.toggle("on", live);
+    setText($("hud-live-text"), live ? "Live" : "Offline");
+    if (live) setStatus("good", "Camera ready");
+    else if (error) setStatus("bad", "Camera problem");
+    else setStatus("neutral", "Starting camera");
+    return live;
   }
 
-  function formatDuration(seconds) {
-    const s = Math.max(0, Math.round(seconds));
-    const m = Math.floor(s / 60);
-    return m ? `${m}m ${s % 60}s` : `${s}s`;
+  // ----------------------------------------------------------------- polling
+  function handle(state) {
+    const live = updateCamera(state);
+    if (screen !== "workout" || state.exercise !== selected) return;
+    if (live) workout.render(state, ["active", "paused", "finishing"].includes(stage));
+    else if (stage === "active") workout.offline();
+
+    if (stage === "position") {
+      const seen = live && state.landmarks_visible;
+      $("position").classList.toggle("seen", seen);
+      if (!seen) visibleSince = null;
+      else if (visibleSince === null) visibleSince = performance.now();
+      else if (performance.now() - visibleSince >= VISIBLE_MS) countdown();
+    }
+    checkTarget(state);
   }
 
-  function renderSummary(summary) {
-    const plural = (n) => `${n} rep${n === 1 ? "" : "s"}`;
-
-    const exerciseHtml = ([key, stats]) => {
-      const feedback = Object.entries(stats.feedback_counts || {}).sort((a, b) => b[1] - a[1]);
-      const good = stats.assessed_reps
-        ? `${stats.good_form_reps}/${stats.assessed_reps} good form`
-        : "form not assessed";
-      let details = "";
-      if (feedback.length) {
-        details = `<ul>${feedback.map(([m, n]) => `<li>${escapeHtml(m)} <span class="muted">(${plural(n)})</span></li>`).join("")}</ul>`;
-      } else if (stats.assessed_reps) {
-        details = `<p class="muted">No form issues recorded.</p>`;
-      }
-      return `<div class="summary-section">
-        <p><strong>${escapeHtml(LABELS[key] || key)}</strong>: ${plural(stats.reps)}, ${good}</p>${details}
-      </div>`;
-    };
-
-    const perExercise = Object.entries(summary.per_exercise_form || {});
-    const perExerciseHtml = perExercise.length
-      ? perExercise.map(exerciseHtml).join("")
-      : `<p class="muted">No reps recorded.</p>`;
-
-    const goodTile = summary.assessed_reps
-      ? `${summary.good_form_reps}/${summary.assessed_reps}`
-      : "—";
-
-    el.summaryBody.innerHTML = `
-      <div class="summary-grid">
-        <div class="summary-tile"><p class="label">Total reps</p><p class="value">${summary.total_reps}</p></div>
-        <div class="summary-tile"><p class="label">Good form</p><p class="value">${goodTile}</p></div>
-        <div class="summary-tile"><p class="label">Duration</p><p class="value">${formatDuration(summary.duration_seconds)}</p></div>
-      </div>
-      <div class="summary-section"><p class="label">By exercise</p>${perExerciseHtml}</div>
-    `;
-  }
-
-  // ------------------------------------------------------------------ loop
   async function poll() {
-    if (pending) return;
-    pending = true;
+    if (polling) return;
+    polling = true;
+    const asked = epoch;
+    let state = null;
     try {
-      const state = await api("/api/state");
-      setConnection(true);
-      render(state);
-    } catch (error) {
-      setConnection(false);
+      state = await api("/api/state");
+      if (online === false) FF.dismissToast("offline");
+      online = true;
+    } catch {
+      if (online !== false) {
+        toast({ id: "offline", tone: "bad", title: "Lost connection to FormFit",
+          text: "Check that app.py is still running. This page reconnects by itself.", duration: 0 });
+      }
+      online = false;
+      streamStarted = false;
+      setStatus("bad", "Server offline");
+      showPlaceholder("Waiting for FormFit");
     } finally {
-      pending = false;
+      polling = false;
     }
+    if (state && asked === epoch) handle(state);
   }
 
-  // ---------------------------------------------------------------- events
-  document.querySelectorAll(".exercise-btn").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const key = btn.dataset.exercise;
-      setActiveExercise(key);
-      try {
-        await api("/api/exercise", { method: "POST", body: JSON.stringify({ exercise: key }) });
-        lastReps = null;
-        poll();
-      } catch (error) {
-        alert(`Could not switch exercise: ${error.message}`);
-      }
-    });
+  // ------------------------------------------------------------ presentation
+  function updatePresentation() {
+    document.body.classList.toggle("present", screen === "workout" && !!document.fullscreenElement);
+  }
+  function toggleFullscreen() {
+    const change = document.fullscreenElement
+      ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+    change.catch(() => toast({ title: "Fullscreen isn't available here" }));
+  }
+
+  function toggleMute() { voice.toggle(); renderMute(); }
+  function renderMute() {
+    const button = $("mute-btn");
+    button.innerHTML = icon(voice.muted ? "mute" : "sound");
+    button.setAttribute("aria-pressed", voice.muted);
+    button.setAttribute("aria-label", "Mute voice coach");
+    button.title = `${voice.muted ? "Unmute" : "Mute"} voice coach (M)`;
+  }
+
+  // ----------------------------------------------------------------- actions
+  const restartSet = () => prepare(selected);
+
+  function chooseExercise(key) {
+    if (screen === "start") select(key);
+    else if (screen === "workout" && key !== selected) prepare(key);
+  }
+
+  function primaryAction() {
+    if (screen === "start") restartSet();
+    else if (screen !== "workout") return;
+    else if (stage === "position") countdown();
+    else if (stage === "active") setPaused(true);
+    else if (stage === "paused") setPaused(false);
+    else if (stage === "complete") restartSet();
+  }
+
+  const clicks = {
+    "start-btn": restartSet, "next-btn": restartSet, "reset-btn": restartSet,
+    "skip-btn": countdown, "pause-btn": primaryAction, "resume-btn": primaryAction,
+    "finish-btn": endSession, "end-btn": endSession, "new-btn": newSession,
+    "download-btn": FF.summary.download, "print-btn": () => window.print(),
+    "mute-btn": toggleMute, "full-btn": toggleFullscreen, "help-btn": () => $("help").showModal(),
+  };
+  for (const [id, run] of Object.entries(clicks)) $(id).addEventListener("click", () => run());
+  document.querySelectorAll(".switch-btn").forEach((b) =>
+    b.addEventListener("click", () => chooseExercise(b.dataset.exercise)));
+  document.querySelectorAll("#targets button").forEach((b) =>
+    b.addEventListener("click", () => chooseTarget(Number(b.dataset.target))));
+  arrowKeys($("cards"));
+  arrowKeys($("targets"));
+
+  document.addEventListener("keydown", (event) => {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.repeat || $("help").open) return;
+    const key = event.key.toLowerCase();
+    if (key === " ") {
+      // Buttons reached with Tab keep their normal Space behaviour
+      const focused = document.activeElement;
+      if (focused?.matches("button:focus-visible:not([role=radio])")) return;
+      event.preventDefault();
+      focused?.blur?.();
+      primaryAction();
+    } else if (/^[1-4]$/.test(key)) chooseExercise(KEYS[key - 1]);
+    else if (key === "r" && screen === "workout" && !$("reset-btn").disabled) restartSet();
+    else if (key === "m") toggleMute();
+    else if (key === "f") toggleFullscreen();
+    else if (key === "?") $("help").showModal();
+    else if (key === "escape" && !document.fullscreenElement) endSession();
   });
 
-  $("reset-btn").addEventListener("click", async () => {
-    await api("/api/reset", { method: "POST" }).catch(() => {});
-    lastReps = null;
-    poll();
-  });
+  // One shared tooltip for rep chips, so a scrolling row never clips it
+  function showTip(event) {
+    const chip = event.target.closest?.("[data-tip]");
+    const tip = $("tooltip");
+    tip.hidden = !chip;
+    if (!chip) return;
+    tip.textContent = chip.dataset.tip;
+    const box = chip.getBoundingClientRect();
+    const half = tip.offsetWidth / 2 + 8;
+    tip.style.left = `${Math.max(half, Math.min(innerWidth - half, box.left + box.width / 2))}px`;
+    tip.style.top = `${box.top - 10}px`;
+  }
+  document.addEventListener("pointerover", showTip);
+  document.addEventListener("focusin", showTip);
+  document.addEventListener("fullscreenchange", updatePresentation);
+  $("video").addEventListener("error", () => { streamStarted = false; });
 
-  $("end-btn").addEventListener("click", async () => {
-    try {
-      renderSummary(await api("/api/summary"));
-      el.dialog.showModal();
-    } catch (error) {
-      alert(`Could not load summary: ${error.message}`);
-    }
-  });
-
-  $("summary-close").addEventListener("click", () => el.dialog.close());
-
-  $("summary-new").addEventListener("click", async () => {
-    await api("/api/reset", { method: "POST" }).catch(() => {});
-    el.dialog.close();
-    lastReps = null;
-    poll();
-  });
-
-  // Video stream: start immediately; the placeholder is controlled by /api/state.
-  // If the connection drops, retry with a fresh cache-busted URL.
-  el.video.addEventListener("error", () => {
-    setTimeout(startStream, 3000);
-  });
-  startStream();
-
+  select(selected);
+  chooseTarget(target);
+  renderMute();
+  setStage("idle");
+  requestAnimationFrame(animateArt);
   poll();
   setInterval(poll, POLL_MS);
 })();

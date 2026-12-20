@@ -3,100 +3,245 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>FormFit — AI Workout Coach</title>
+  <title>FormFit — Your AI form coach</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/start.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/workout.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/summary.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/print.css') }}" media="print">
 </head>
-<body>
+<body data-screen="start">
+  <svg class="sprite" aria-hidden="true">
+    <defs>
+      <linearGradient id="g-body" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="184">
+        <stop offset="0" stop-color="#f4faf7"/><stop offset="1" stop-color="#7f8d86"/>
+      </linearGradient>
+    </defs>
+    <symbol id="i-logo" viewBox="0 0 48 48">
+      <path d="M9 41 18 10h22" fill="none" stroke="currentColor" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="m15 26h7l4-6 5 11 3-5h6" fill="none" stroke="var(--accent)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 7h3l2-2.5h6L17 7h3a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 4 7Z"/><circle cx="12" cy="12.8" r="3.6"/></symbol>
+    <symbol id="i-pose" viewBox="0 0 24 24"><circle cx="12" cy="4.5" r="2.2"/><path d="M5 10.5 12 9l7 1.5M12 9v6l-4 6M12 15l4 6"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 4.5h16A1.5 1.5 0 0 1 21.5 6v9a1.5 1.5 0 0 1-1.5 1.5h-8l-5 4v-4H4A1.5 1.5 0 0 1 2.5 15V6A1.5 1.5 0 0 1 4 4.5Z"/><path d="m8 10.5 2.7 2.7L16 8"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.7 4.7L19.5 7"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3.5 22 20.5H2ZM12 10v4.5M12 17.4v.1"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6v.1"/></symbol>
+    <symbol id="i-ready" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.3 12 5.3 21.5 12 21.5 12 18 18.7 12 18.7 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/><path d="M4 4l16 16"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8.5 5v14M15.5 5v14" stroke-width="3.5"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15L19.5 12Z" fill="currentColor"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4.5 5v5h5M5 10a8 8 0 1 1-.8 4.5"/></symbol>
+    <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5ZM15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5ZM16 9.5l5 5M21 9.5l-5 5"/></symbol>
+    <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><path d="M8.5 9a3.6 3.6 0 1 1 5.2 3.2c-1.2.6-1.7 1.3-1.7 2.6M12 18.6v.1"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M4.5 20h15"/></symbol>
+    <symbol id="i-print" viewBox="0 0 24 24"><path d="M7 9V4h10v5M7 17H4V9h16v8h-3M7 14h10v6H7Z"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 24 24"><path d="M6 21V4M6 5h12l-2.5 4L18 13H6"/></symbol>
+  </svg>
+
+  <div class="backdrop" aria-hidden="true"><i></i><i></i></div>
+
   <header class="topbar">
     <div class="brand">
-      <span class="brand-mark">F</span>
-      <div>
-        <h1>FormFit</h1>
-        <p class="tagline">AI Workout Coach</p>
-      </div>
+      <svg class="brand-mark" aria-hidden="true"><use href="#i-logo"/></svg>
+      <span class="brand-name">Form<b>Fit</b></span>
     </div>
 
-    <nav class="exercise-picker" aria-label="Choose exercise">
+    <nav class="switcher" aria-label="Switch exercise">
       {% for key, info in exercises.items() %}
-      <button class="exercise-btn{% if key == 'squat' %} active{% endif %}"
-              data-exercise="{{ key }}" type="button">{{ info[0] }}</button>
+      <button class="switch-btn" data-exercise="{{ key }}" type="button">{{ info[0] }}</button>
       {% endfor %}
     </nav>
 
-    <div class="connection" id="connection">
-      <span class="dot"></span><span id="connection-text">Connecting…</span>
+    <div class="tools">
+      <span class="status" id="status" data-tone="neutral" role="status"><i></i><span id="status-text">Connecting</span></span>
+      <button class="tool-btn" id="mute-btn" type="button" aria-pressed="false"></button>
+      <button class="tool-btn" id="help-btn" type="button" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
+      <button class="tool-btn" id="full-btn" type="button" aria-label="Fullscreen" title="Fullscreen (F)"><svg class="icon" aria-hidden="true"><use href="#i-full"/></svg></button>
+      <button class="btn btn-end" id="end-btn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-flag"/></svg>End session</button>
     </div>
   </header>
 
-  <div class="alert" id="camera-alert" hidden>
-    <strong>Camera problem:</strong> <span id="camera-alert-text"></span>
-  </div>
+  <!-- ============================================================ start -->
+  <main class="screen start" id="screen-start">
+    <section class="hero">
+      <div class="hero-copy">
+        <h1>Your AI <em>form coach</em></h1>
+        <p>Pick an exercise and step in front of the camera. Every rep is counted and coached live.</p>
+      </div>
+      <ol class="steps" aria-label="How it works">
+        <li><span class="step-icon"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg></span><div><strong>Camera</strong><span>Sees you move</span></div></li>
+        <li><span class="step-icon"><svg class="icon" aria-hidden="true"><use href="#i-pose"/></svg></span><div><strong>Pose</strong><span>Tracks your joints</span></div></li>
+        <li><span class="step-icon"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg></span><div><strong>Feedback</strong><span>Corrects your form</span></div></li>
+      </ol>
+    </section>
 
-  <main class="layout">
-    <section class="video-panel">
-      <div class="video-frame">
-        <img id="video" data-src="{{ url_for('video_feed') }}" alt="Live camera feed with skeleton overlay">
-        <div class="video-placeholder" id="video-placeholder" hidden>
-          <p>Waiting for camera…</p>
+    <div class="cards" id="cards" role="radiogroup" aria-label="Choose an exercise"></div>
+
+    <section class="launch">
+      <div class="target-picker">
+        <span class="target-label" id="target-label">Target reps</span>
+        <div class="segmented" id="targets" role="radiogroup" aria-labelledby="target-label">
+          {% for value in (5, 10, 15, 20, 0) %}
+          <button type="button" role="radio" aria-checked="false" data-target="{{ value }}">{{ value or "Free" }}</button>
+          {% endfor %}
         </div>
-        <div class="video-hud">
-          <span class="hud-pill" id="hud-exercise">Squat</span>
-          <span class="hud-pill subtle" id="hud-fps">— fps</span>
+      </div>
+      <button class="btn btn-primary btn-hero" id="start-btn" type="button"><span>Start <b id="start-name">Squat</b></span><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+    </section>
+  </main>
+
+  <!-- ========================================================== workout -->
+  <main class="screen workout" id="screen-workout" hidden>
+    <section class="stage" id="stage" data-state="hidden">
+      <img id="video" data-src="{{ url_for('video_feed') }}" alt="Live camera feed with your tracked skeleton">
+
+      <div class="video-placeholder" id="video-placeholder" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>
+        <p id="placeholder-text">Starting camera</p>
+      </div>
+
+      <div class="hud">
+        <span class="pill pill-live" id="hud-live"><i></i><span id="hud-live-text">Live</span></span>
+        <span class="pill" id="hud-exercise">Squat</span>
+        <span class="pill pill-dim" id="hud-fps">-- fps</span>
+      </div>
+
+      <div class="overlay hint" id="hint" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg>
+        <span><strong>Step back</strong> We can't see your full body</span>
+      </div>
+
+      <div class="overlay position" id="position" hidden>
+        <div class="position-figure" id="position-figure"></div>
+        <div class="position-card">
+          <span class="view-chip" id="position-view">Best view: Front</span>
+          <p id="position-text"></p>
+          <div class="position-progress"><i></i></div>
+          <button class="btn btn-small" id="skip-btn" type="button">Skip check</button>
         </div>
+      </div>
+
+      <div class="overlay countdown" id="countdown" hidden><span id="countdown-number" role="status">3</span></div>
+
+      <div class="overlay paused" id="paused" hidden>
+        <p>Paused</p>
+        <button class="btn btn-primary" id="resume-btn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>Resume</button>
+      </div>
+
+      <div class="overlay complete" id="complete" hidden>
+        <div class="complete-copy" role="status">
+          <p class="complete-title">Set complete!</p>
+          <p class="complete-text" id="complete-text"></p>
+        </div>
+        <button class="btn" id="finish-btn" type="button">Finish</button>
+        <button class="btn btn-primary" id="next-btn" type="button">Next set</button>
       </div>
     </section>
 
-    <aside class="side-panel">
-      <div class="card reps-card">
-        <p class="label">Repetitions</p>
-        <p class="reps" id="rep-count">0</p>
-        <div class="stats-row">
-          <div>
-            <p class="label">Phase</p>
-            <p class="stat" id="phase">—</p>
-          </div>
-          <div>
-            <p class="label" id="angle-label">Knee angle</p>
-            <p class="stat"><span id="angle">—</span><span class="unit">°</span></p>
+    <section class="panel">
+      <article class="card reps-card">
+        <div class="ring-wrap" id="rep-ring" data-tone="good">
+          <div class="ring-center">
+            <span class="reps" id="rep-count">0</span>
+            <span class="ring-note" id="rep-target">of 10 reps</span>
           </div>
         </div>
-      </div>
+      </article>
 
-      <div class="card form-card">
-        <div class="form-header">
-          <p class="label">Form</p>
-          <span class="badge badge-unavailable" id="form-badge">Not visible</span>
+      <article class="card score-card">
+        <h2>Form score</h2>
+        <div class="ring-wrap" id="score-ring">
+          <div class="ring-center"><span class="score" id="score">--</span></div>
         </div>
-        <ul class="messages" id="messages">
-          <li>Keep your full body visible</li>
-        </ul>
-      </div>
+        <p class="score-note" id="score-note">Judged after each rep</p>
+      </article>
 
-      <div class="card">
-        <p class="label">Last rep</p>
-        <div id="last-rep" class="last-rep muted">No reps yet</div>
-      </div>
+      <article class="card cue-card" id="cue" data-tone="neutral">
+        <div class="cue-inner" id="cue-inner">
+          <span class="cue-icon" id="cue-icon"></span>
+          <div class="cue-copy" aria-live="polite">
+            <p class="cue-title" id="cue-title">Ready</p>
+            <p class="cue-text" id="cue-text"></p>
+          </div>
+        </div>
+        <span class="badge" id="badge">Ready</span>
+      </article>
 
-      <div class="actions">
-        <button class="btn btn-secondary" id="reset-btn" type="button">Reset</button>
-        <button class="btn btn-primary" id="end-btn" type="button">End Session</button>
+      <article class="card gauge-card">
+        <h2 id="gauge-title">Knee angle</h2>
+        <div class="gauge-wrap">
+          <svg class="gauge" id="gauge" aria-hidden="true"></svg>
+          <span class="gauge-value"><span id="angle">--</span><sup>°</sup></span>
+        </div>
+        <p class="gauge-note" id="gauge-note"></p>
+      </article>
+
+      <article class="card chart-card">
+        <h2>Last 10 seconds</h2>
+        <div class="chart-wrap"><canvas id="chart" role="img" aria-label="Joint angle over the last ten seconds"></canvas></div>
+      </article>
+    </section>
+
+    <section class="card phase-card" aria-label="Movement phase">
+      <ol class="stepper" id="stepper"></ol>
+    </section>
+
+    <section class="dock">
+      <div class="card timeline-card">
+        <h2>Reps</h2>
+        <div class="chips" id="chips"></div>
       </div>
-    </aside>
+      <div class="dock-actions">
+        <button class="btn" id="pause-btn" type="button"></button>
+        <button class="btn" id="reset-btn" type="button" title="Restart this set (R)"><svg class="icon" aria-hidden="true"><use href="#i-reset"/></svg>Reset</button>
+      </div>
+    </section>
   </main>
 
-  <footer class="footer">
-    FormFit is a fitness-support tool, not medical advice.
-  </footer>
-
-  <dialog id="summary-dialog" class="summary-dialog">
-    <h2>Session summary</h2>
+  <!-- ========================================================== summary -->
+  <main class="screen summary" id="screen-summary" hidden>
+    <header class="summary-head">
+      <div>
+        <h1 id="summary-title" tabindex="-1">Session summary</h1>
+        <p class="summary-date" id="summary-date"></p>
+      </div>
+      <div class="summary-actions">
+        <button class="btn" id="print-btn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-print"/></svg>Print / Save as PDF</button>
+        <button class="btn" id="download-btn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Download report</button>
+        <button class="btn btn-primary" id="new-btn" type="button">New session</button>
+      </div>
+    </header>
     <div id="summary-body"></div>
-    <div class="dialog-actions">
-      <button class="btn btn-secondary" id="summary-new" type="button">Start new session</button>
-      <button class="btn btn-primary" id="summary-close" type="button">Close</button>
-    </div>
+  </main>
+
+  <footer class="footer">FormFit is a fitness-support tool, not medical advice.</footer>
+
+  <div class="toasts" id="toasts"></div>
+  <canvas id="confetti" aria-hidden="true"></canvas>
+  <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+
+  <dialog class="help" id="help">
+    <h2>Keyboard shortcuts</h2>
+    <dl>
+      <div><dt><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd></dt><dd>Choose exercise</dd></div>
+      <div><dt><kbd>Space</kbd></dt><dd>Start, pause or resume</dd></div>
+      <div><dt><kbd>R</kbd></dt><dd>Restart the current set</dd></div>
+      <div><dt><kbd>M</kbd></dt><dd>Mute or unmute the voice coach</dd></div>
+      <div><dt><kbd>F</kbd></dt><dd>Fullscreen presentation mode</dd></div>
+      <div><dt><kbd>Esc</kbd></dt><dd>Leave fullscreen, then end the session</dd></div>
+      <div><dt><kbd>?</kbd></dt><dd>Show this help</dd></div>
+    </dl>
+    <form method="dialog"><button class="btn btn-primary">Got it</button></form>
   </dialog>
 
-  <script src="{{ url_for('static', filename='app.js') }}"></script>
+  {% for file in ("core", "art", "charts", "voice", "fx", "workout", "summary") %}
+  <script defer src="{{ url_for('static', filename='js/' ~ file ~ '.js') }}"></script>
+  {% endfor %}
+  <script defer src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>

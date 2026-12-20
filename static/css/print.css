@@ -1,0 +1,20 @@
+/* Print / Save as PDF: a clean black-on-white report of the summary screen */
+@page { size: A4; margin: 14mm; }
+
+:root { --bg: #fff; --ink: #111; --muted: #555; --line: #ccc; --line-strong: #999; --accent: #0b8a47; --warn: #b36b00; --bad: #c0263a; }
+html { font-size: 9px; background: #fff; color-scheme: light; }
+body { display: block; }
+* { animation: none !important; transition: none !important; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+
+.backdrop, .tools, .switcher, .summary-actions, .toasts, #confetti, .tooltip, .help { display: none !important; }
+.topbar { display: block; height: auto; padding: 0 0 2rem; }
+.summary { max-width: none; padding: 0; }
+.card { background: none; box-shadow: none; border: 1px solid var(--line); break-inside: avoid; }
+.stat-score::before { display: none; }
+.stat p { font-size: 5.5rem; }
+.results { grid-template-columns: repeat(min(2, var(--count)), minmax(0, 1fr)); grid-template-columns: 1fr 1fr; }
+.details { grid-template-columns: 1fr; }
+.ring-track { stroke: #ddd; }
+.chip { color: #111; }
+.chip[data-tone="good"], .chip[data-tone="warn"] { color: #fff; }
+.footer { padding-top: 2rem; }

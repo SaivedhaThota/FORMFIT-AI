@@ -47,9 +47,26 @@ REST_PHASES = {
     "lunge": "standing",
 }
 
+# Joint-angle goals shown by the dashboard, read from the form checkers so the
+# display always matches the rule that is applied.
+# target: bend the joint to this angle or lower; lockout: straighten to at least this
+ANGLE_TARGETS = {
+    "squat": {"target": SquatFormChecker.DEPTH_TARGET_ANGLE, "lockout": None},
+    "pushup": {
+        "target": PushupFormChecker.DEPTH_TARGET_ANGLE,
+        "lockout": PushupFormChecker.LOCKOUT_ANGLE,
+    },
+    "bicep_curl": {
+        "target": BicepCurlFormChecker.CURL_TARGET_ANGLE,
+        "lockout": BicepCurlFormChecker.EXTENSION_TARGET_ANGLE,
+    },
+    "lunge": {"target": LungeFormChecker.DEPTH_TARGET_ANGLE, "lockout": None},
+}
+
 MSG_GOOD = "Good form!"
 MSG_NOT_VISIBLE = "Keep your full body visible"
 MSG_REP_NOT_ASSESSED = "Form not assessed for this rep"
+MSG_PAUSED = "Paused"
 
 # Same skeleton connections as main.py
 POSE_CONNECTIONS = [
@@ -131,8 +148,19 @@ class FormFitPipeline:
             self.counter.reset(key)
             self.form_checkers[key].reset()
             self._reset_form_state()
+            self._set_paused(False)
             self._state = self._initial_state()
         return True
+
+    def set_paused(self, paused):
+        """Freeze or resume rep counting and form checks. The video keeps running."""
+        with self._lock:
+            if self._set_paused(paused) and not paused:
+                # Fresh analyzer: the angle history is from before the pause
+                old = self.selector.analyzers[self._exercise]
+                self.selector.analyzers[self._exercise] = type(old)()
+            self._state["paused"] = self._paused_at is not None
+            return self._state["paused"]
 
     def reset(self):
         """Clear the whole session (reps, form state, summary)."""
@@ -166,6 +194,8 @@ class FormFitPipeline:
                 "assessed_reps": sum(s["assessed_reps"] for s in form.values()),
                 "feedback_counts": feedback_counts,
                 "duration_seconds": round(time.time() - self._session_start, 1),
+                "active_seconds": round(self._active_seconds(), 1),
+                "rep_log": [self._copy_rep_summary(rep) for rep in self._rep_log],
             }
 
     def process_frame(self, frame):
@@ -195,6 +225,17 @@ class FormFitPipeline:
 
             analysis = self.selector.analyze(landmarks) if landmarks else None
 
+            if self._paused_at is not None:
+                if landmarks:
+                    self._draw_skeleton(frame, landmarks, COLOR_GREY)
+                self._state = {
+                    **self._initial_state(),
+                    "feedback_messages": [MSG_PAUSED],
+                    "last_rep_summary": self._copy_rep_summary(self._last_rep_summary),
+                    "landmarks_visible": analysis is not None,
+                }
+                return frame, self._copy_state(self._state)
+
             state = {
                 "exercise": exercise,
                 "exercise_label": label,
@@ -202,6 +243,10 @@ class FormFitPipeline:
                 "rep_count": self.counter.repetition_count,
                 "last_rep_summary": self._copy_rep_summary(self._last_rep_summary),
                 "fps": round(self._fps, 1),
+                "bottom_reached": False,
+                "paused": False,
+                "rep_history": self._set_history,
+                "angle_target": ANGLE_TARGETS[exercise],
             }
 
             if analysis is None:
@@ -246,6 +291,7 @@ class FormFitPipeline:
 
                 state.update({
                     "movement_phase": analysis.get("movement_phase"),
+                    "bottom_reached": analysis.get("bottom_reached") is True,
                     "primary_angle": float(angle) if angle is not None else None,
                     "rep_count": rep_count,
                     "form_status": form_status,
@@ -300,6 +346,10 @@ class FormFitPipeline:
             "last_rep_summary": None,
             "landmarks_visible": False,
             "fps": round(self._fps, 1),
+            "bottom_reached": False,
+            "paused": self._paused_at is not None,
+            "rep_history": self._set_history,
+            "angle_target": ANGLE_TARGETS[self._exercise],
         }
 
     def _reset_form_state(self):
@@ -307,10 +357,29 @@ class FormFitPipeline:
         self._last_good_messages = [MSG_GOOD]
         self._last_rep_summary = None
         self._verdict_pending = False
+        self._set_history = []  # reps of the current set, shared with _rep_log
 
     def _reset_session(self):
         self._session_start = time.time()
+        self._paused_at = None
+        self._paused_seconds = 0.0
         self._per_exercise = {}
+        self._rep_log = []
+
+    def _set_paused(self, paused):
+        """Update the pause clock. Returns True if the state changed."""
+        if paused == (self._paused_at is not None):
+            return False
+        if paused:
+            self._paused_at = time.time()
+        else:
+            self._paused_seconds += time.time() - self._paused_at
+            self._paused_at = None
+        return True
+
+    def _active_seconds(self):
+        end = self._paused_at if self._paused_at is not None else time.time()
+        return max(0.0, end - self._session_start - self._paused_seconds)
 
     def _update_fps(self):
         now = time.perf_counter()
@@ -362,6 +431,18 @@ class FormFitPipeline:
         }
         self._verdict_pending = True
 
+        if self._set_history:
+            set_number = self._set_history[-1]["set"]
+        else:
+            set_number = self._rep_log[-1]["set"] + 1 if self._rep_log else 1
+        entry = {
+            **self._copy_rep_summary(self._last_rep_summary),
+            "set": set_number,
+            "seconds": round(self._active_seconds(), 1),
+        }
+        self._set_history.append(entry)
+        self._rep_log.append(entry)
+
     def _record_verdict(self, exercise, checker):
         """Attach the checker's verdict to the rep that is waiting for one."""
         if not self._verdict_pending:
@@ -372,6 +453,7 @@ class FormFitPipeline:
         feedback = list(checker.last_rep_feedback)
         self._last_rep_summary["good"] = good
         self._last_rep_summary["messages"] = feedback
+        self._set_history[-1].update(good=good, messages=list(feedback))
 
         stats = self._per_exercise[exercise]
         stats["assessed_reps"] += 1
@@ -395,6 +477,8 @@ class FormFitPipeline:
         copied = dict(state)
         copied["feedback_messages"] = list(state.get("feedback_messages") or [])
         copied["last_rep_summary"] = cls._copy_rep_summary(state.get("last_rep_summary"))
+        copied["rep_history"] = [cls._copy_rep_summary(r) for r in state["rep_history"]]
+        copied["angle_target"] = dict(state["angle_target"])
         return copied
 
     @staticmethod

@@ -312,7 +312,7 @@ output/landmarks.json
 
 ### Running the web app
 
-The web dashboard shows the live camera feed with a skeleton overlay, the repetition counter, movement phase, joint angle, form feedback for all four exercises and a session summary.
+The web dashboard guides a full workout: choose an exercise and a rep target, get into position, follow live coaching, and review a session summary that can be downloaded (JSON) or saved as a PDF. It works offline.
 
 1. Activate the virtual environment (Windows PowerShell):
 
@@ -336,7 +336,11 @@ The web dashboard shows the live camera feed with a skeleton overlay, the repeti
 
    To use a different camera, run `python app.py --camera 1` (or set `FORMFIT_CAMERA=1`).
 
-5. Open http://127.0.0.1:5000 in your browser. Choose an exercise, step back so your full body is visible, and start moving. Press **End Session** to see the summary, and press **Ctrl+C** in the terminal to stop the server and release the camera.
+5. Open http://127.0.0.1:5000 in your browser, choose an exercise and press **Start**. Step back until your whole body fits the outline, and the countdown begins by itself. Press **End session** to see the summary, and press **Ctrl+C** in the terminal to stop the server and release the camera.
+
+Keyboard shortcuts: `1`-`4` choose exercise, `Space` start / pause, `R` restart the set, `M` mute the voice coach, `F` fullscreen presentation mode, `Esc` end the session, `?` help.
+
+Screenshots are in `docs/screenshots/`. They show a drawn athlete instead of a real person: the camera image and body landmarks are simulated, while the rep counting, form feedback and dashboard are the real ones. To run the dashboard this way without a webcam, use `python tools/simulated_athlete.py` and open http://127.0.0.1:5001.
 
 Run all tests (no webcam needed):
 
