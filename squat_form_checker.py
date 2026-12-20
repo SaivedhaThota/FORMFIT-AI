@@ -25,7 +25,10 @@ class SquatFormChecker:
     DEPTH_TARGET_ANGLE = 110      # knee angle at the bottom should reach this or lower
     MAX_TORSO_LEAN = 45           # torso lean from vertical, degrees
     MIN_KNEE_ANKLE_RATIO = 0.80   # knee gap / ankle gap; lower => knees caving in
-    MAX_SIDE_DIFFERENCE = 20      # left vs right knee angle difference, degrees
+    MAX_SIDE_DIFFERENCE = 30      # left vs right knee angle gap (smoothed), degrees
+    SIDE_SMOOTH_FRAMES = 5        # frames averaged for the left/right gap
+    SIDE_SUSTAIN_FRAMES = 8       # gap must persist this many frames before it is flagged
+    SIDE_MIN_DEPTH_ANGLE = 120    # only judge balance once the knees are clearly bent
     MIN_VISIBILITY = 0.5
 
     # Messages
@@ -40,6 +43,8 @@ class SquatFormChecker:
         self._rep_min_angle = None
         self._rep_issues = set()
         self._was_active = False
+        self._side_history = []
+        self._uneven_frames = 0
         self.last_rep_feedback = []
         self.last_rep_good = None
 
@@ -157,12 +162,28 @@ class SquatFormChecker:
                     messages.append(self.MSG_KNEES_IN)
                     self._rep_issues.add(self.MSG_KNEES_IN)
 
-            # 3. Left/right balance
-            if side_difference is not None and knee_angle < 140:
-                checks["legs_balanced"] = side_difference <= self.MAX_SIDE_DIFFERENCE
+            # 3. Left/right balance - smoothed over a few frames and must persist,
+            #    because a single noisy frame or camera perspective can fake a gap
+            if side_difference is not None:
+                self._side_history.append(side_difference)
+                if len(self._side_history) > self.SIDE_SMOOTH_FRAMES:
+                    self._side_history.pop(0)
+
+            if self._side_history and knee_angle < self.SIDE_MIN_DEPTH_ANGLE:
+                smooth_gap = sum(self._side_history) / len(self._side_history)
+                result["metrics"]["side_difference"] = round(smooth_gap, 2)
+
+                if smooth_gap > self.MAX_SIDE_DIFFERENCE:
+                    self._uneven_frames += 1
+                else:
+                    self._uneven_frames = 0
+
+                checks["legs_balanced"] = self._uneven_frames < self.SIDE_SUSTAIN_FRAMES
                 if not checks["legs_balanced"]:
                     messages.append(self.MSG_UNEVEN)
                     self._rep_issues.add(self.MSG_UNEVEN)
+            else:
+                self._uneven_frames = 0
 
             # 4. Depth - only judged on the way back up (bottom already reached)
             if phase == "returning" and self._rep_min_angle is not None:
@@ -173,6 +194,8 @@ class SquatFormChecker:
         result["checks"] = checks
 
         if not active:
+            self._side_history = []
+            self._uneven_frames = 0
             # Standing / idle: show the verdict from the last rep if we have one
             result["status"] = "good"
             if self.last_rep_feedback:
