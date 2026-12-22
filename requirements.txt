@@ -3,3 +3,4 @@ opencv-python
 numpy
 flask
 pytest
+opencv-python-headless
